@@ -1,29 +1,5 @@
-# Montana Cash Game Trainer v1.7 — Adaptive Drills
+# MCT 1.8 Population & Pluribus Lab
+Python 3.11+; install `pip install -r requirements.txt`; run `streamlit run app.py`.
+Standalone entry point. For existing v1.7 repository, do NOT overwrite app.py: copy population_lab.py and import render_population_lab, add a sidebar option and call that function in its navigation branch. Existing pluribus_trainer.py is bundled unchanged from the supplied source. Optional .streamlit/config.toml applies dark theme globally. Keep existing modules and database.
 
-## Installation (GitHub browser, no terminal required)
-
-1. Back up your current GitHub `app.py` first. The included `app.py` is based on the **current code you pasted** and includes the v1.6 Solver Explorer integration. If your GitHub copy has changed, merge the indicated navigation changes rather than replacing it.
-2. Upload `drill_engine.py` and `adaptive_drills.py` into the **same repository folder as `app.py`**.
-3. Upload the included `app.py` (or merge the changes). It adds **Adaptive Drills** to the sidebar and a **Solver Explorer** tab inside GTO+ Strategy Library.
-4. Keep your existing `helena_course.py`, `table_ui.py`, `table_experience.py`, `cash_lessons.py`, `training_db.py`, `gto_library.py`, and all other current modules. The new room reuses `helena_course.visual_table` and your existing `TrainingDB` decision API.
-5. **Important:** This `app.py` imports `solver_explorer`. Ensure your v1.6 `solver_explorer.py`, `solver_repository.py`, `solver_import.py`, `solver_models.py`, `range_matrix.py`, and `combo_explorer.py` are all in the repository. If you have not installed v1.6, remove the `solver_explorer` import and its tab branch until you do.
-6. Commit; Streamlit Cloud should redeploy automatically. No additional pip requirements are needed for v1.7 beyond your current Streamlit installation.
-
-## What works
-
-- New sidebar room **Adaptive Drills**, with eight Helena topics plus A4s versus a tight three-bettor.
-- Randomized question selection, suit permutations and illustrative stack/opponent context, reusing the existing felt visualization and action buttons.
-- Source-labelled **qualitative coaching**, never represented as verified solver EV.
-- Decisions saved through your existing database; per-concept review dates, confidence and baseline agreement tracked.
-- Simple recommended-category selection: due review first, then unseen, then weighted practice. Review intervals of 1/3/7/14 days are *heuristics*, not validated spaced-repetition mastery estimates.
-
-## Limitations and safety of the learning data
-
-- The **16 original strategic templates plus A4s variations** are still the source of drills; this release is not a full legal-action hand generator, GTO solver, or realistic 100-hand simulation. Some suit permutations create visually different questions without materially different strategy.
-- Existing Helena template question wording and baseline sizing are preserved rather than dynamically recomputed. Stack labels are illustrative. The source course does not supply a complete betting state, so this release does **not** fabricate legal pot odds, precise EV, or pot-cap bet sizes.
-- A baseline disagreement is **not** automatically a poker leak. Actual session results, solver prediction, and heuristic coaching remain distinct.
-- Local SQLite on Streamlit Community Cloud can be ephemeral. Export the existing complete backup frequently.
-
-## Developer tests
-
-`python -m pytest test_adaptive_drills.py -q`
+Population mode is a heads-up, hero-first postflop sandbox, $21 initial gross pot, $190 behind per player, 10% rake capped at $7, no promo drop. These are illustrative defaults, not verified house rules. Maximum possible pot $401, below $800 cap. No preflop actions, raises facing bets, multiway, adaptive opponents, or true node locking. Opponent hand sampled from top heuristic ranked combos; sliders are hypothetical, not empirical. Changing range/profile requires New hand to resample. Range matrix shows unconditioned inclusion, not posterior range or solver frequency. Coaching is rule-based, not LLM or solver EV. No persistent population results. Pluribus replay uses original module, uploaded PHH or its existing GitHub fetch, not live Pluribus. External dataset access not tested. UI not executed in this environment (Streamlit unavailable). Five engine unit tests passed with Streamlit import stub. Run `python -m unittest test_population` after installing dependencies.
