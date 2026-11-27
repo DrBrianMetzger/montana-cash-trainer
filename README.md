@@ -1,12 +1,28 @@
-# MCT bet chips update
+# MCT Pluribus Decision Lab v1.9
 
-Replace `table_ui.py` in your GitHub repository with the file included here, then commit. Streamlit will redeploy.
+## Install in GitHub (no terminal)
+1. Back up existing `app.py` and `pluribus_trainer.py`.
+2. Upload/replace `app.py` and `pluribus_trainer.py` from this ZIP.
+3. Add `pluribus_metrics.py` and `pluribus_dashboard.py` to the repository root.
+4. Commit and wait for Streamlit to redeploy.
+5. Open **Pluribus Decision Lab** and **Pluribus Dashboard** in the sidebar.
 
-- Preserves colored position circles.
-- Adds a **Show bet chips** toggle (enabled by default).
-- Displays a three-chip stack and exact dollar amount on the felt in front of the player making the bet.
-- Currently marks the UTG $15 open in the short-stack scenario and Lisa's $24 flop bet in the top-pair scenario.
-- Scenarios without a defined current bettor do not display chips.
-- This is a visual training aid, not a live betting engine. The underlying scenarios are unchanged.
+The included `app.py` is based on the previously supplied MCT v1.8 app, not a live checkout of your GitHub repository. If your app.py has changed, merge only the new imports, sidebar entries and page routing. The update does not change your table_ui.py position-circle/chip graphics.
 
-To add a bet to future scenarios, include `bettor` (seat position string, e.g. `UTG` or `BB`) and `bet_amount` (numeric) in its scenario dictionary. Note that the original short-stack scenario narrative says the hero is in the cutoff while the fixed table shows hero on BTN; this existing mismatch is not corrected by the visual update.
+## Included functionality
+- PHH/ZIP upload, single-hand GitHub fetching, action prediction and confidence (1–5).
+- Replay earlier actions before the decision; hidden opponents' hole cards remain hidden.
+- Save predictions and confidence through existing TrainingDB tables.
+- Dashboard: action agreement, street breakdown, recorded-action breakdown, confidence calibration and weak-street suggestion.
+- JSON export of prediction records; older records lacking confidence still display.
+
+## Boundaries
+- Bundled example PHH snippets were not reverified against live upstream dataset in this build.
+- PHH combines check/call and bet/raise. Options are prediction categories, not verified legal action lists.
+- Recorded Pluribus actions are not solver EVs, equilibrium frequencies or a measure of cash-game profitability.
+- Does not bulk import all 10,000 hands, build a full graphical six-max replay, or perform node locking.
+- Streamlit Community Cloud local SQLite may be ephemeral. Use existing database backup.
+- No additional third-party packages beyond existing Streamlit app dependencies.
+
+## Tests
+`python -m unittest test_pluribus_v19 -v`

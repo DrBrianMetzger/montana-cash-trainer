@@ -129,15 +129,16 @@ def reasoning(h, at, actual, seat, bb):
             else 'Board texture, range advantage, blockers, previous bets, and remaining opponents are important.')
     return f"**Possible strategic rationale (not Pluribus internal reasoning):** {context} {caveat} One observed action does not establish its strategy frequency or prove alternatives wrong."
 
-def render_pluribus_trainer():
-    st.header('Pluribus Prediction Trainer · v2.2')
-    st.caption('Predict the recorded Pluribus action, reveal it, then study the context. Historical data, not a live AI or EV solver.')
+def render_pluribus_trainer(db=None):
+    st.header('♠ Pluribus Decision Lab · v1.9')
+    st.caption('Predict recorded actions, review betting history, and measure agreement. This is not a GTO or EV solver.')
     if 'pb_hands' not in st.session_state:
-        st.session_state.pb_hands=[parse_hand(SAMPLE,'Published sample 97/32.phh'),parse_hand(SAMPLE2,'Published sample 97/19.phh')]
+        st.session_state.pb_hands=[parse_hand(SAMPLE,'Bundled example 1'),parse_hand(SAMPLE2,'Bundled example 2')]
     if 'pb_results' not in st.session_state: st.session_state.pb_results={}
     if 'pb_index' not in st.session_state: st.session_state.pb_index=0
     if 'pb_cursor' not in st.session_state: st.session_state.pb_cursor=0
     if 'pb_answer' not in st.session_state: st.session_state.pb_answer=None
+    if 'pb_confidence' not in st.session_state: st.session_state.pb_confidence=3
     with st.expander('Load more historical hands from GitHub',expanded=False):
         st.write('The app fetches only the selected hand. No bulk download or GitHub account is required.')
         path=st.text_input('Dataset path',value='97/32.phh',help='Relative to data/pluribus, e.g. 97/19.phh')
@@ -183,6 +184,7 @@ def render_pluribus_trainer():
     street=street_at(h['actions'],at)
     st.subheader(f'Predict Pluribus · Decision {cursor+1}/{len(decisions)} · {street}')
     st.write(f'**Pluribus hole cards:** {hole_for(h["actions"],seat)} · **Board:** {board_at(h["actions"],at)}')
+    st.caption('Only the Pluribus seat is revealed. Other players’ private cards remain hidden during prediction.')
     st.write(f'**Starting stack:** {float(h["starting_stacks"][seat])/bb:g} BB · **Players:** {len(players)} at start')
     previous=[]
     for action in h['actions'][:at]:
@@ -191,13 +193,25 @@ def render_pluribus_trainer():
         elif action.startswith('d db '):previous.append(f'Board dealt: {action[5:]}')
     st.markdown('**Recorded action history before this decision**')
     st.code('\n'.join(previous[-22:]) or 'No player actions yet',language=None)
-    st.caption('Check/call is a combined category in PHH. The three prediction categories are not guaranteed to be legal alternatives at every node.')
+    st.caption('PHH combines check and call. The three action categories are not guaranteed to be legal alternatives at every node.')
+    st.markdown('**Action replay (information available at this decision)**')
+    replay = [a for a in h['actions'][:at] if player_action(a) is not None or a.startswith('d db ')]
+    if replay:
+        max_step=len(replay)
+        step=st.slider('Replay actions before decision',0,max_step,max_step,key=f'pb_replay_{idx}_{cursor}')
+        if step:
+            a=replay[step-1]; parsed=player_action(a)
+            st.info((f'{players[parsed[0]]}: {readable(a,bb)}' if parsed and parsed[0]<len(players) else f'Board dealt: {a[5:]}'))
+        else: st.info('Start of hand')
     key=f'{h["_name"]}|{h.get("hand","")}|{seat}|{at}'
     answer=st.radio('What will Pluribus do?', ['Fold','Check / call','Bet / raise'],key=f'pb_pred_{idx}_{seat}_{cursor}',disabled=st.session_state.pb_answer is not None)
+    confidence=st.slider('Prediction confidence (1 = guessing, 5 = very confident)',1,5,3,key=f'pb_conf_{idx}_{seat}_{cursor}',disabled=st.session_state.pb_answer is not None)
     if st.session_state.pb_answer is None:
         if st.button('Lock prediction and reveal',key='pb_reveal_v22',type='primary'):
             st.session_state.pb_answer=answer
-            st.session_state.pb_results[key]={'guess':answer,'actual':action_class(actual),'street':street,'hand':h['_name']}
+            st.session_state.pb_results[key]={'guess':answer,'actual':action_class(actual),'street':street,'hand':h['_name'],'confidence':confidence,'hand_key':key}
+            if db is not None:
+                db.save_prediction(st.session_state.pb_session,key,answer,action_class(actual),street,{'hand':h['_name'],'confidence':confidence,'source':'PHH historical action'})
             st.rerun()
     else:
         result=st.session_state.pb_results.get(key)
@@ -206,6 +220,8 @@ def render_pluribus_trainer():
         (st.success if correct else st.warning)('Correct prediction!' if correct else 'Different from the historical action.')
         st.markdown(f'**Your prediction:** {guess}  \n**Recorded Pluribus action:** {readable(actual,bb)}')
         st.info(reasoning(h,at,actual,seat,bb))
+        st.write(f'**Confidence at prediction:** {st.session_state.pb_results.get(key,{}).get("confidence","not recorded")}/5')
+        st.markdown('**Montana transfer question:** Would this action still make sense against your local player pool, given different ranges, rake, and the $800 gross-pot cap? This is a reflection prompt, not a solver-verified answer.')
         st.caption('A mismatch measures prediction accuracy, not whether your action would have lower EV. If you changed the action, later recorded actions would no longer be a valid continuation.')
         c1,c2=st.columns(2)
         with c1:
@@ -215,7 +231,7 @@ def render_pluribus_trainer():
             if st.button('Restart this hand',key='pb_restart_v22'):
                 st.session_state.pb_cursor=0;st.session_state.pb_answer=None;st.rerun()
     st.divider()
-    st.subheader('Prediction accuracy')
+    st.subheader('Quick session feedback')
     results=list(st.session_state.pb_results.values())
     if results:
         hits=sum(x['guess']==x['actual'] for x in results)

@@ -12,6 +12,7 @@ from adaptive_drills import render_adaptive_drills
 from mastery_dashboard import render_mastery_dashboard
 from solver_explorer import render_solver_explorer
 from pluribus_trainer import render_pluribus_trainer
+from pluribus_dashboard import render_pluribus_dashboard
 from gto_library import render_gto_library, KEY as GTO_KEY
 
 st.set_page_config(page_title='Montana Cash Game Trainer',page_icon='♠',layout='wide')
@@ -32,7 +33,7 @@ if not st.session_state.get('pb_db_loaded'):
 
 st.title('♠ Montana Cash Game Trainer')
 st.caption('Version 1.8 · adaptive drills, Helena course, visual table, Pluribus and solver explorer')
-sections=['Mastery & Hand Histories','Montana Practice Table','Cash Game Lessons','Helena Cash Course','Adaptive Drills','Pluribus Prediction Trainer','GTO+ Strategy Library','Opponent Lab — coming next','Leak Finder — coming next','Study Academy — coming later']
+sections=['Mastery & Hand Histories','Montana Practice Table','Cash Game Lessons','Helena Cash Course','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','GTO+ Strategy Library','Opponent Lab — coming next','Leak Finder — coming next','Study Academy — coming later']
 with st.sidebar:
     st.header('Training rooms')
     page=st.radio('Navigate',sections,key='navigation')
@@ -94,11 +95,13 @@ elif page=='Helena Cash Course':
     render_helena_course(db)
 elif page=='Adaptive Drills':
     render_adaptive_drills(db)
-elif page=='Pluribus Prediction Trainer':
-    render_pluribus_trainer()
+elif page=='Pluribus Decision Lab':
+    render_pluribus_trainer(db)
     # Original trainer writes session state on reveal; synchronize by stable hand/action key.
     for key,r in st.session_state.pb_results.items():
         db.save_prediction(st.session_state.pb_session,key,r['guess'],r['actual'],r['street'],{'hand':r.get('hand')})
+elif page=='Pluribus Dashboard':
+    render_pluribus_dashboard(db)
 elif page=='GTO+ Strategy Library':
     mode=st.radio('GTO+ Training Tools',['Screenshot Library','Solver Explorer'],horizontal=True,key='gto_tool_mode')
     if mode=='Screenshot Library':
