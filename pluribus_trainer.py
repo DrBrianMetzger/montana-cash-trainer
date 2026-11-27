@@ -131,7 +131,7 @@ def reasoning(h, at, actual, seat, bb):
     return f"**Possible strategic rationale (not Pluribus internal reasoning):** {context} {caveat} One observed action does not establish its strategy frequency or prove alternatives wrong."
 
 def render_pluribus_trainer(db=None):
-    st.header('♠ Pluribus Decision Lab · v2.2')
+    st.header('♠ Pluribus Decision Lab · v2.3')
     st.caption('Predict recorded actions, review betting history, and measure agreement. This is not a GTO or EV solver.')
     if 'pb_hands' not in st.session_state:
         st.session_state.pb_hands=[parse_hand(SAMPLE,'Bundled example 1'),parse_hand(SAMPLE2,'Bundled example 2')]
@@ -180,67 +180,90 @@ def render_pluribus_trainer(db=None):
     bb=max([float(x) for x in h['blinds_or_straddles'] if float(x)>0] or [100])
     decisions=[(i,a) for i,a in enumerate(h['actions']) if (p:=player_action(a)) is not None and p[0]==seat]
     if not decisions: st.info('No Pluribus decisions in this hand.');return
-    cursor=min(st.session_state.pb_cursor,len(decisions)-1)
+    # The cursor may equal len(decisions): the hand is complete.
+    cursor=min(st.session_state.pb_cursor,len(decisions))
+    hand_prefix=f'{h["_name"]}|{h.get("hand","")}|{seat}|'
+    if cursor == len(decisions):
+        from pluribus_metrics import summarize, mistake_insight
+        completed=[]
+        for action_idx,_ in decisions:
+            k=f'{hand_prefix}{action_idx}'
+            if k in st.session_state.pb_results:
+                completed.append(st.session_state.pb_results[k])
+        summary=summarize(completed)
+        overall=summary['overall']
+        st.subheader('Hand complete · Pluribus scorecard')
+        a,b,c=st.columns(3)
+        a.metric('Decisions',overall['n'])
+        b.metric('Matched',overall['hits'])
+        c.metric('Agreement',f'{overall["accuracy"]}%' if overall['accuracy'] is not None else '—')
+        st.caption('Agreement with recorded actions, not GTO optimality or EV.')
+        st.markdown('**Decision review**')
+        for i,(action_idx,recorded) in enumerate(decisions,1):
+            k=f'{hand_prefix}{action_idx}'
+            r=st.session_state.pb_results.get(k)
+            if r is None: continue
+            status='✓' if r['guess']==r['actual'] else '✗'
+            st.write(f'{status} **{i}. {r["street"]}** · You: {r["guess"]} · Pluribus: {r["actual"]} · Confidence {r["confidence"]}/5')
+        st.info(mistake_insight(completed))
+        with st.expander('Review strategic context',expanded=False):
+            for i,(action_idx,recorded) in enumerate(decisions,1):
+                st.markdown(f'**Decision {i}** · {street_at(h["actions"],action_idx)}')
+                st.write(reasoning(h,action_idx,recorded,seat,bb))
+        c1,c2=st.columns(2)
+        with c1:
+            if st.button('Replay this hand',key='pb_replay_completed'):
+                st.session_state.pb_cursor=0
+                st.session_state.pb_answer=None
+                st.rerun()
+        with c2:
+            if st.button('Next hand',key='pb_next_hand_completed',disabled=idx+1>=len(hands)):
+                st.session_state.pb_index=idx+1
+                st.session_state.pb_cursor=0
+                st.session_state.pb_answer=None
+                st.rerun()
+        st.caption('To study a different hand, use the hand selector above.')
+        return
+
     at,actual=decisions[cursor]
     street=street_at(h['actions'],at)
     st.markdown(f'**{street} · Decision {cursor+1}/{len(decisions)}**')
-    # Render the primary visual first, with no controls or prose separating it
-    # from the decision buttons on mobile.
     render_pluribus_table(h,seat,at,bb,True,True)
     previous=[]
     for action in h['actions'][:at]:
         p=player_action(action)
         if p is not None and 0<=p[0]<len(players): previous.append(f'{players[p[0]]}: {readable(action,bb)}')
         elif action.startswith('d db '):previous.append(f'Board dealt: {action[5:]}')
-    key=f'{h["_name"]}|{h.get("hand","")}|{seat}|{at}'
+    key=f'{hand_prefix}{at}'
     st.markdown('**What will Pluribus do?**')
-    answer=st.radio('Choose action', ['Fold','Check / call','Bet / raise'],
+    answer=st.radio('Choose action',['Fold','Check / call','Bet / raise'],
                     key=f'pb_pred_{idx}_{seat}_{cursor}',horizontal=True,
-                    label_visibility='collapsed',disabled=st.session_state.pb_answer is not None)
+                    label_visibility='collapsed')
     confidence=st.radio('Confidence (1 = guessing, 5 = very sure)',options=[1,2,3,4,5],index=2,
-                        horizontal=True,key=f'pb_conf_{idx}_{seat}_{cursor}',
-                        disabled=st.session_state.pb_answer is not None)
-    if st.session_state.pb_answer is None:
-        if st.button('Lock prediction and reveal',key='pb_reveal_v22',type='primary'):
-            st.session_state.pb_answer=answer
-            st.session_state.pb_results[key]={'guess':answer,'actual':action_class(actual),'street':street,'hand':h['_name'],'confidence':confidence,'hand_key':key}
-            if db is not None and key not in st.session_state.get('pb_saved_keys', set()):
+                        horizontal=True,key=f'pb_conf_{idx}_{seat}_{cursor}')
+    if st.button('Lock prediction & continue' if cursor+1<len(decisions) else 'Finish hand & show score',
+                 key=f'pb_submit_{idx}_{cursor}',type='primary'):
+        # Save the prediction but do not reveal the recorded action until hand end.
+        # Replaying an already scored decision does not overwrite its first answer.
+        if key not in st.session_state.pb_results:
+            st.session_state.pb_results[key]={
+                'guess':answer,'actual':action_class(actual),'street':street,
+                'hand':h['_name'],'confidence':confidence,'hand_key':key
+            }
+            if db is not None and key not in st.session_state.get('pb_saved_keys',set()):
                 try:
                     session_id=st.session_state.get('pb_session')
                     if session_id is None:
                         session_id=db.start_session('pluribus_prediction')
                         st.session_state.pb_session=session_id
-                    db.save_prediction(session_id,key,answer,action_class(actual),street,{'hand':h['_name'],'confidence':confidence,'source':'PHH historical action'})
+                    db.save_prediction(session_id,key,answer,action_class(actual),street,
+                                       {'hand':h['_name'],'confidence':confidence,'source':'PHH historical action'})
                     st.session_state.setdefault('pb_saved_keys',set()).add(key)
-                except (AttributeError, ValueError, TypeError) as exc:
-                    st.warning(f'Prediction shown, but database save failed: {exc}')
-            st.rerun()
-    else:
-        result=st.session_state.pb_results.get(key)
-        guess=st.session_state.pb_answer
-        correct=guess==action_class(actual)
-        from pluribus_metrics import summarize, mistake_insight, coaching_feedback
-        st.success('✓ Correct prediction · +10 agreement points') if correct else st.warning('Different from recorded action · 0 agreement points')
-        left,right=st.columns(2)
-        left.metric('You predicted',guess)
-        right.metric('Pluribus actually',action_class(actual))
-        st.caption(f'Actual action: {readable(actual,bb)} · Confidence: {st.session_state.pb_results.get(key,{}).get("confidence","—")}/5')
-        st.markdown('**Decision feedback**')
-        st.write(coaching_feedback(guess,action_class(actual),street,confidence))
-        with st.expander('Possible strategic context (not verified solver reasoning)',expanded=False):
-            st.info(reasoning(h,at,actual,seat,bb))
-            st.caption('This compares a prediction to one recorded action; it does not determine GTO correctness, EV, or the best Montana exploit.')
-        session_rows=list(st.session_state.pb_results.values())
-        summary=summarize(session_rows)
-        total=summary['overall']
-        st.caption(f'Session: {total["hits"]}/{total["n"]} matched ({total["accuracy"]}%) · {mistake_insight(session_rows)}')
-        c1,c2=st.columns(2)
-        with c1:
-            if st.button('Next Pluribus decision',disabled=cursor+1>=len(decisions),key='pb_next_v22'):
-                st.session_state.pb_cursor=cursor+1;st.session_state.pb_answer=None;st.rerun()
-        with c2:
-            if st.button('Restart this hand',key='pb_restart_v22'):
-                st.session_state.pb_cursor=0;st.session_state.pb_answer=None;st.rerun()
+                except (AttributeError,ValueError,TypeError) as exc:
+                    st.warning(f'Prediction recorded in this session, but database save failed: {exc}')
+        st.session_state.pb_cursor=cursor+1
+        st.session_state.pb_answer=None
+        st.rerun()
     with st.expander('Hand history, replay & technical details',expanded=False):
         st.caption('Seat circles identify PHH seats, not verified BTN/CO/UTG positions. Other players’ hole cards are hidden.')
         st.write(f'Pluribus cards: {hole_for(h["actions"],seat)} · Board: {board_at(h["actions"],at)}')
