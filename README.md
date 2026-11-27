@@ -1,21 +1,14 @@
-# MCT Pluribus v2.3 — End-of-hand scoring
+# MCT Pluribus v2.4.1 — Always-visible position labels
 
-Replace ONLY `pluribus_trainer.py` in your GitHub repository. Commit and let Streamlit redeploy.
+## Install
+Replace only `pluribus_table.py` in your GitHub repository. Commit and wait for Streamlit redeployment.
 
-## New flow
-- Choose a prediction and confidence.
-- Press **Lock prediction & continue** to go immediately to the next Pluribus decision.
-- No correct/incorrect feedback or recorded action is revealed mid-hand.
-- On the last decision press **Finish hand & show score**.
-- See the complete hand score, each prediction vs actual action, confidence, and error pattern.
-- Replay the hand or select the next hand.
+## Fixes
+- Detect SB/BB correctly when the small blind occurs later in the seat list than the big blind (blind wraparound).
+- Show the actual position (SB, BB, UTG, HJ, CO, BTN) in the colored circle for each player.
+- Add `YOU · CO` (or the actual verified position) directly inside Pluribus's seat, not only in a circle.
+- Preserve the black background, green felt, chips, cards, scoring and dashboard.
+- If blind/action data is insufficient or inconsistent, show seat numbers instead of guessing positions.
 
-## Preserved
-- Existing black-background green table, position circles, player cards and chips.
-- Existing database prediction saves and dashboard.
-- Existing hand selection, import, replay details, and JSON export.
-
-## Notes
-- Prediction agreement is not a GTO/EV score.
-- Replaying a hand retains the first submitted prediction for each decision; to retake with fresh scoring, a future attempt-history feature is needed.
-- The full app has not been deployment-tested.
+## Validation
+Run `python -m unittest test_position_v241.py -v` in a Python environment with Streamlit installed (or test uses a Streamlit stub).

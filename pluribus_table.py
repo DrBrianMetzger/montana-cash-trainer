@@ -4,7 +4,7 @@ import html
 import re
 import streamlit as st
 
-# Clockwise seats around oval; visual labels are seat numbers, not inferred positions.
+# Clockwise seats around oval; positions are derived from conventional blind assignments.
 COORDS = [(50, 9), (80, 23), (80, 77), (50, 91), (20, 77), (20, 23)]
 SUITS = {'s': '♠', 'h': '♥', 'd': '♦', 'c': '♣'}
 
@@ -72,6 +72,60 @@ def state_at(hand: dict, decision_idx: int) -> dict:
             'pot': pot, 'folded': folded, 'latest_bettor': latest_bettor,
             'latest_amount': latest_amount, 'contributions': contributions}
 
+
+def infer_positions(hand: dict) -> list[str] | None:
+    """Derive conventional 6-max positions only when blinds and action order agree."""
+    players = hand.get('players', [])
+    blinds = hand.get('blinds_or_straddles', [])
+    if len(players) != 6 or len(blinds) != 6:
+        return None
+    try:
+        positive = [(i, float(x)) for i, x in enumerate(blinds) if float(x) > 0]
+    except (TypeError, ValueError):
+        return None
+    if len(positive) != 2:
+        return None
+    # The SB can be at seat 6 and the BB at seat 1; never assume
+    # that the smaller blind appears first in the seating array.
+    sb, sb_amount = min(positive, key=lambda item: item[1])
+    bb, bb_amount = max(positive, key=lambda item: item[1])
+    if bb != (sb + 1) % 6 or not 0 < sb_amount < bb_amount:
+        return None
+    # First preflop voluntary action should be UTG, immediately left of BB.
+    first = next((a for a in hand.get('actions', []) if re.match(r'^p\d+ (?:f|cc|cbr)(?: |$)', a)), None)
+    if first is None or int(first.split()[0][1:]) - 1 != (bb + 1) % 6:
+        return None
+    labels = [''] * 6
+    for offset, label in enumerate(['SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN']):
+        labels[(sb + offset) % 6] = label
+    return labels
+
+POSITION_COLORS = {'SB':'#a84a3b', 'BB':'#a84a3b', 'UTG':'#555f8b',
+                   'HJ':'#17836f', 'CO':'#17836f', 'BTN':'#edc457'}
+
+def last_aggression(hand: dict, decision_idx: int, bb: float) -> dict | None:
+    """Latest raise/bet this street; label a 3-bet only for the second preflop raise."""
+    street = 0
+    aggression_count = 0
+    last = None
+    for action in hand.get('actions', [])[:decision_idx]:
+        parts = action.split()
+        if parts[:2] == ['d', 'db']:
+            street += 1
+            aggression_count = 0
+            last = None
+        elif len(parts) >= 3 and re.fullmatch(r'p\d+', parts[0]) and parts[1] == 'cbr':
+            try:
+                target = float(parts[2]) / bb
+            except (ValueError, ZeroDivisionError):
+                continue
+            aggression_count += 1
+            kind = 'Bet' if street else ('Open' if aggression_count == 1 else f'{aggression_count+1}-bet')
+            if street and aggression_count > 1:
+                kind = 'Raise'
+            last = {'seat': int(parts[0][1:])-1, 'target_bb': target, 'label': f'{kind} to {target:g} BB'}
+    return last
+
 def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, show_positions=True, show_chips=True) -> None:
     state = state_at(hand, decision_idx)
     players = hand['players']
@@ -90,8 +144,9 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     .pb-seat{position:absolute;transform:translate(-50%,-50%);width:116px;text-align:center;background:#182d31f2;border:1px solid #91b1a5;border-radius:10px;padding:7px 4px;font-size:11px;line-height:1.5}
     .pb-seat.hero{border:3px solid #f4cc68}.pb-seat.folded{opacity:.56}
     .pb-name{display:block;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .pb-hero-position{font-size:12px;font-weight:900;color:#ffe18b;letter-spacing:.4px;margin:2px 0}
     .pb-badge{position:absolute;right:-15px;top:-21px;display:flex;align-items:center;justify-content:center;width:39px;height:39px;border-radius:50%;border:3px solid #fff;background:#4b587f;color:#fff;font-size:12px;font-weight:800;box-shadow:0 2px 6px #0007}
-    .pb-seat.hero .pb-badge{background:#f4c75b;color:#182d31}
+    .pb-seat.hero .pb-badge{outline:3px solid #f4cc68;outline-offset:2px}
     .pb-card{display:inline-flex;align-items:center;justify-content:center;width:32px;height:44px;background:white;border-radius:5px;border:1px solid #d5d5d5;font-weight:800;font-size:19px;box-shadow:1px 2px 4px #0004;margin:2px}
     .pb-seat .pb-card{width:25px;height:35px;font-size:15px}
     .pb-center{position:absolute;left:50%;top:49%;transform:translate(-50%,-50%);text-align:center;width:74%;font-size:15px}
@@ -100,24 +155,34 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     .pb-back{display:inline-block;background:#f8f8f4;border:2px solid #e8e2d3;border-radius:4px;color:#33658a;font-weight:800;letter-spacing:-2px;font-size:18px;width:19px;height:28px;line-height:25px;margin:1px}
     .pb-chip{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:5px;z-index:3;white-space:nowrap}
     .pb-stack{position:relative;width:28px;height:28px}.pb-stack i{position:absolute;left:0;width:27px;height:12px;background:#b5413b;border:3px dashed #f9eee1;border-radius:50%;box-sizing:border-box}.pb-stack i:nth-child(1){top:13px}.pb-stack i:nth-child(2){top:8px}.pb-stack i:nth-child(3){top:3px}
-    .pb-amount{font-weight:800;font-size:12px;background:#14282c;border:1px solid #ead3a4;border-radius:14px;padding:4px 7px}
-    @media(max-width:650px){.pb-action-strip{top:61%;font-size:10px;padding:4px 7px;max-width:75%}.pb-felt{height:290px;border-width:8px}.pb-seat{width:83px;font-size:9px}.pb-badge{width:34px;height:34px;font-size:10px}.pb-card{width:25px;height:35px;font-size:15px}.pb-center{font-size:12px}}
+    .pb-amount{font-weight:800;font-size:11px;background:#14282c;border:1px solid #ead3a4;border-radius:14px;padding:4px 7px;max-width:112px;white-space:normal;line-height:1.2;text-align:center}
+    @media(max-width:650px){.pb-action-strip{top:61%;font-size:10px;padding:4px 7px;max-width:75%}.pb-felt{height:290px;border-width:8px}.pb-seat{width:83px;font-size:9px}.pb-badge{width:34px;height:34px;font-size:10px}.pb-amount{font-size:10px;max-width:85px}.pb-chip{gap:3px}.pb-card{width:25px;height:35px;font-size:15px}.pb-center{font-size:12px}}
     </style>''', unsafe_allow_html=True)
+    positions = infer_positions(hand) if show_positions else None
     seats = []
     for i, name in enumerate(players):
         x,y=COORDS[i]
-        badge = f'<span class="pb-badge">{i+1}</span>' if show_positions else ''
+        label = positions[i] if positions else str(i+1)
+        color = POSITION_COLORS.get(label, '#4b587f')
+        text_color = '#17222b' if label == 'BTN' else '#ffffff'
+        badge = f'<span class="pb-badge" style="background:{color};color:{text_color}">{label}</span>' if show_positions else '' 
         hole = ''.join(card_html(c) for c in hero_cards) if i==hero else ('<span style="font-size:10px;opacity:.8">FOLDED</span>' if i in state['folded'] else '<span class="pb-back">♠</span><span class="pb-back">♠</span>')
         cls = 'hero' if i==hero else ('folded' if i in state['folded'] else '')
-        seats.append(f'<div class="pb-seat {cls}" style="left:{x}%;top:{y}%"><span class="pb-name">{html.escape(str(name))}</span>{state["stacks"][i]/bb:.1f} BB{badge}<div>{hole}</div></div>')
+        hero_position = f'<div class="pb-hero-position">YOU · {html.escape(label)}</div>' if i == hero and positions else ''
+        seats.append(f'<div class="pb-seat {cls}" style="left:{x}%;top:{y}%"><span class="pb-name">{html.escape(str(name))}</span>{hero_position}{state["stacks"][i]/bb:.1f} BB{badge}<div>{hole}</div></div>')
     board=''.join(card_html(c) for c in state['board']) or '<div>Preflop</div>'
     center=f'<div class="pb-center"><div>{board}</div><div style="margin-top:8px">Pot: {state["pot"]/bb:.1f} BB</div></div>'
     chip=''
-    i=state['latest_bettor']
-    if show_chips and i is not None and state['latest_amount']>0:
-        x,y=COORDS[i]
-        cx=x+(50-x)*.36;cy=y+(50-y)*.36
-        chip=f'<div class="pb-chip" style="left:{cx}%;top:{cy}%"><span class="pb-stack"><i></i><i></i><i></i></span><span class="pb-amount">{state["latest_amount"]/bb:g} BB</span></div>'
+    agg = last_aggression(hand, decision_idx, bb)
+    if show_chips and agg is not None and 0 <= agg['seat'] < count:
+        i = agg['seat']
+        x,y = COORDS[i]
+        # Keep chips inside the felt and away from player name / hole-card boxes.
+        cx = x + (50-x)*.54
+        cy = y + (50-y)*.54
+        chip = (f'<div class="pb-chip" style="left:{cx}%;top:{cy}%">'
+                f'<span class="pb-stack"><i></i><i></i><i></i></span>'
+                f'<span class="pb-amount">{html.escape(agg["label"])}</span></div>')
     # Compact, decision-safe action history rendered directly on the felt.
     prior=[]
     for action in hand['actions'][:decision_idx]:
