@@ -60,6 +60,7 @@ def render_table(db=None):
     top1.subheader('Visual Practice Table')
     if top2.button('Next scenario', key='mt_visual_next', use_container_width=True):
         _new_scenario(); st.rerun()
+    show_positions = st.toggle('🔘 Show position circles', value=True, key='mt_show_position_circles', help='Show large colored position badges at every seat, including the dealer button.')
     st.caption('Visual decision drills · 8 seats · $1/$2 · $800 gross pot cap · not a full-hand betting simulator')
     st.markdown('''<style>
     .mt-felt{position:relative;width:100%;max-width:900px;height:440px;margin:16px auto 22px;
@@ -68,6 +69,13 @@ def render_table(db=None):
     .mt-seat{position:absolute;transform:translate(-50%,-50%);width:115px;text-align:center;
       padding:5px 3px;border-radius:9px;background:#152a2cee;border:1px solid #8da69e;color:#fff;font-size:11px;line-height:1.35}
     .mt-seat.hero{border:2px solid #f8cc6a;background:#182c32}
+    .mt-pos-badge{position:absolute;top:-17px;right:-12px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;border-radius:50%;border:2px solid #fff;color:#fff;background:#2555a3;font-size:10px;font-weight:900;box-shadow:0 2px 6px #0009;z-index:3}
+    .mt-pos-badge.mt-dealer{background:#f3c85a;color:#17232c;border-color:#fff;font-size:11px}
+    .mt-pos-badge.mt-blind{background:#a94d38}
+    .mt-pos-badge.mt-early{background:#505b7e}
+    .mt-pos-badge.mt-late{background:#167c67}
+    .mt-pos-badge.mt-hero{box-shadow:0 0 0 3px #ffdb71,0 2px 7px #0009}
+    
     .mt-seat b{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .mt-center{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);text-align:center;width:72%}
     .mt-cards{display:flex;gap:5px;justify-content:center;margin:10px 0}
@@ -79,8 +87,10 @@ def render_table(db=None):
     seats=[]
     for name,pos,x,y in SEATS:
         hero = name == 'You'
+        badge_class = 'mt-dealer' if pos == 'BTN' else ('mt-blind' if pos in ('SB','BB') else ('mt-early' if pos in ('UTG','UTG+1') else 'mt-late'))
+        badge = (f'<span class="mt-pos-badge {badge_class} {"mt-hero" if hero else ""}" aria-label="Position {html.escape(pos)}">{"D" if pos == "BTN" else html.escape(pos)}</span>') if show_positions else ''
         extra = '<div class="mt-hero-cards">'+_card(s['hero'].split()[0])+_card(s['hero'].split()[1])+'</div>' if hero else ''
-        seats.append(f'<div class="mt-seat {"hero" if hero else ""}" style="left:{x}%;top:{y}%"><b>{html.escape(name)}</b>{html.escape(pos)} · $400{extra}</div>')
+        seats.append(f'<div class="mt-seat {"hero" if hero else ""}" style="left:{x}%;top:{y}%"><b>{html.escape(name)}</b>{html.escape(pos)} · $400{badge}{extra}</div>')
     board=''.join(_card(t) for t in s['board'].split())
     center=f'<div class="mt-center"><div class="mt-meta">{html.escape(s["action"])} · POT ${s["pot"]:.0f}</div><div class="mt-cards">{board}</div><div class="mt-meta">${CAP-s["pot"]:.0f} remaining to cap</div></div>'
     st.markdown('<div class="mt-felt">'+''.join(seats)+center+'</div>',unsafe_allow_html=True)
