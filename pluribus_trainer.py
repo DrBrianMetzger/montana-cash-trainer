@@ -183,36 +183,23 @@ def render_pluribus_trainer(db=None):
     cursor=min(st.session_state.pb_cursor,len(decisions)-1)
     at,actual=decisions[cursor]
     street=street_at(h['actions'],at)
-    st.subheader(f'Predict Pluribus · Decision {cursor+1}/{len(decisions)} · {street}')
-    show_table=st.toggle('🟢 Show visual poker table',value=True,key='pb_show_visual_table')
-    if show_table:
-        pos_col,chips_col=st.columns(2)
-        with pos_col: show_pos=st.toggle('🔘 Seat circles',value=True,key='pb_show_seat_circles')
-        with chips_col: show_chips=st.toggle('🪙 Bet chips',value=True,key='pb_show_bet_chips')
-        render_pluribus_table(h,seat,at,bb,show_pos,show_chips)
-    st.write(f'**Pluribus hole cards:** {hole_for(h["actions"],seat)} · **Board:** {board_at(h["actions"],at)}')
-    st.caption('Only the Pluribus seat is revealed. Other players’ private cards remain hidden during prediction.')
-    st.write(f'**Starting stack:** {float(h["starting_stacks"][seat])/bb:g} BB · **Players:** {len(players)} at start')
+    st.markdown(f'**{street} · Decision {cursor+1}/{len(decisions)}**')
+    # Render the primary visual first, with no controls or prose separating it
+    # from the decision buttons on mobile.
+    render_pluribus_table(h,seat,at,bb,True,True)
     previous=[]
     for action in h['actions'][:at]:
         p=player_action(action)
         if p is not None and 0<=p[0]<len(players): previous.append(f'{players[p[0]]}: {readable(action,bb)}')
         elif action.startswith('d db '):previous.append(f'Board dealt: {action[5:]}')
-    st.markdown('**Recorded action history before this decision**')
-    st.code('\n'.join(previous[-22:]) or 'No player actions yet',language=None)
-    st.caption('PHH combines check and call. The three action categories are not guaranteed to be legal alternatives at every node.')
-    st.markdown('**Action replay (information available at this decision)**')
-    replay = [a for a in h['actions'][:at] if player_action(a) is not None or a.startswith('d db ')]
-    if replay:
-        max_step=len(replay)
-        step=st.slider('Replay actions before decision',0,max_step,max_step,key=f'pb_replay_{idx}_{cursor}')
-        if step:
-            a=replay[step-1]; parsed=player_action(a)
-            st.info((f'{players[parsed[0]]}: {readable(a,bb)}' if parsed and parsed[0]<len(players) else f'Board dealt: {a[5:]}'))
-        else: st.info('Start of hand')
     key=f'{h["_name"]}|{h.get("hand","")}|{seat}|{at}'
-    answer=st.radio('What will Pluribus do?', ['Fold','Check / call','Bet / raise'],key=f'pb_pred_{idx}_{seat}_{cursor}',disabled=st.session_state.pb_answer is not None)
-    confidence=st.slider('Prediction confidence (1 = guessing, 5 = very confident)',1,5,3,key=f'pb_conf_{idx}_{seat}_{cursor}',disabled=st.session_state.pb_answer is not None)
+    st.markdown('**What will Pluribus do?**')
+    answer=st.radio('Choose action', ['Fold','Check / call','Bet / raise'],
+                    key=f'pb_pred_{idx}_{seat}_{cursor}',horizontal=True,
+                    label_visibility='collapsed',disabled=st.session_state.pb_answer is not None)
+    confidence=st.select_slider('Confidence',options=[1,2,3,4,5],value=3,
+                               key=f'pb_conf_{idx}_{seat}_{cursor}',
+                               disabled=st.session_state.pb_answer is not None)
     if st.session_state.pb_answer is None:
         if st.button('Lock prediction and reveal',key='pb_reveal_v22',type='primary'):
             st.session_state.pb_answer=answer
@@ -237,6 +224,18 @@ def render_pluribus_trainer(db=None):
         with c2:
             if st.button('Restart this hand',key='pb_restart_v22'):
                 st.session_state.pb_cursor=0;st.session_state.pb_answer=None;st.rerun()
+    with st.expander('Hand history, replay & technical details',expanded=False):
+        st.caption('Seat circles identify PHH seats, not verified BTN/CO/UTG positions. Other players’ hole cards are hidden.')
+        st.write(f'Pluribus cards: {hole_for(h["actions"],seat)} · Board: {board_at(h["actions"],at)}')
+        st.write(f'Starting stack: {float(h["starting_stacks"][seat])/bb:g} BB · Players at start: {len(players)}')
+        st.code('\n'.join(previous) or 'No player actions yet',language=None)
+        replay=[a for a in h['actions'][:at] if player_action(a) is not None or a.startswith('d db ')]
+        if replay:
+            step=st.slider('Replay earlier actions',0,len(replay),len(replay),key=f'pb_replay_{idx}_{cursor}')
+            if step:
+                a=replay[step-1]; parsed=player_action(a)
+                st.write(f'{players[parsed[0]]}: {readable(a,bb)}' if parsed and parsed[0]<len(players) else f'Board dealt: {a[5:]}')
+        st.caption('PHH uses cc for both check and call, and cbr for bet and raise. These answer categories are historical predictions, not guaranteed legal alternatives at every decision. A recorded action does not establish GTO optimality.')
     st.divider()
     st.subheader('Quick session feedback')
     results=list(st.session_state.pb_results.values())
