@@ -9,6 +9,7 @@ import json
 import tomllib
 import zipfile
 import streamlit as st
+from pluribus_table import render_pluribus_table
 
 SAMPLE = '''variant = 'NT'
 ante_trimming_status = true
@@ -183,6 +184,12 @@ def render_pluribus_trainer(db=None):
     at,actual=decisions[cursor]
     street=street_at(h['actions'],at)
     st.subheader(f'Predict Pluribus · Decision {cursor+1}/{len(decisions)} · {street}')
+    show_table=st.toggle('🟢 Show visual poker table',value=True,key='pb_show_visual_table')
+    if show_table:
+        pos_col,chips_col=st.columns(2)
+        with pos_col: show_pos=st.toggle('🔘 Seat circles',value=True,key='pb_show_seat_circles')
+        with chips_col: show_chips=st.toggle('🪙 Bet chips',value=True,key='pb_show_bet_chips')
+        render_pluribus_table(h,seat,at,bb,show_pos,show_chips)
     st.write(f'**Pluribus hole cards:** {hole_for(h["actions"],seat)} · **Board:** {board_at(h["actions"],at)}')
     st.caption('Only the Pluribus seat is revealed. Other players’ private cards remain hidden during prediction.')
     st.write(f'**Starting stack:** {float(h["starting_stacks"][seat])/bb:g} BB · **Players:** {len(players)} at start')
