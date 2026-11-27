@@ -6,6 +6,7 @@ import random
 import urllib.request
 import urllib.error
 import json
+import html
 import tomllib
 import zipfile
 import streamlit as st
@@ -203,8 +204,20 @@ def render_pluribus_trainer(db=None):
             k=f'{hand_prefix}{action_idx}'
             r=st.session_state.pb_results.get(k)
             if r is None: continue
-            status='✓' if r['guess']==r['actual'] else '✗'
-            st.write(f'{status} **{i}. {r["street"]}** · You: {r["guess"]} · Pluribus: {r["actual"]} · Confidence {r["confidence"]}/5')
+            correct = r['guess'] == r['actual']
+            bg = '#123c2c' if correct else '#472026'
+            border = '#36d781' if correct else '#ff666d'
+            symbol = '✓' if correct else '✕'
+            heading = 'CORRECT' if correct else 'MISSED'
+            st.markdown(
+                f'<div style="background:{bg};border-left:5px solid {border};'
+                f'border-radius:10px;padding:12px 14px;margin:8px 0;color:#f7f7f7">'
+                f'<div style="font-weight:850;color:{border};font-size:19px">'
+                f'{symbol} &nbsp; {heading} · Decision {i} · {html.escape(str(r["street"]))}</div>'
+                f'<div style="margin-top:5px;font-size:14px">You: <b>{html.escape(str(r["guess"]))}</b>'
+                f' &nbsp; | &nbsp; Pluribus: <b>{html.escape(str(r["actual"]))}</b></div>'
+                f'<div style="color:#c8d5d0;font-size:12px">Confidence: {int(r["confidence"])}/5</div>'
+                f'</div>',unsafe_allow_html=True)
         st.info(mistake_insight(completed))
         with st.expander('Review strategic context',expanded=False):
             for i,(action_idx,recorded) in enumerate(decisions,1):

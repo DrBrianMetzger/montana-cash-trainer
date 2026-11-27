@@ -1,14 +1,11 @@
-# MCT Pluribus v2.4.1 — Always-visible position labels
+# MCT Pluribus v2.5 — Clear actions and stronger scoring
 
-## Install
-Replace only `pluribus_table.py` in your GitHub repository. Commit and wait for Streamlit redeployment.
+Replace only `pluribus_table.py` and `pluribus_trainer.py` in GitHub and commit.
 
-## Fixes
-- Detect SB/BB correctly when the small blind occurs later in the seat list than the big blind (blind wraparound).
-- Show the actual position (SB, BB, UTG, HJ, CO, BTN) in the colored circle for each player.
-- Add `YOU · CO` (or the actual verified position) directly inside Pluribus's seat, not only in a circle.
-- Preserve the black background, green felt, chips, cards, scoring and dashboard.
-- If blind/action data is insufficient or inconsistent, show seat numbers instead of guessing positions.
+- No duplicated fold notices; folded seats are already dimmed.
+- Latest three non-fold actions appear in a slim strip immediately below the table, including the BTN's action.
+- Chips stay on the felt near the aggressor, without a bulky text bubble covering names.
+- End-of-hand feedback uses bold green CORRECT and red MISSED panels.
+- Position circles, black background, green felt, scoring and dashboard remain.
 
-## Validation
-Run `python -m unittest test_position_v241.py -v` in a Python environment with Streamlit installed (or test uses a Streamlit stub).
+PHH `cc` can mean check or call. The strip currently says Check / call instead of guessing. The interface has not been deployed-tested.
