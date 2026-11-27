@@ -131,7 +131,7 @@ def reasoning(h, at, actual, seat, bb):
     return f"**Possible strategic rationale (not Pluribus internal reasoning):** {context} {caveat} One observed action does not establish its strategy frequency or prove alternatives wrong."
 
 def render_pluribus_trainer(db=None):
-    st.header('♠ Pluribus Decision Lab · v1.9')
+    st.header('♠ Pluribus Decision Lab · v2.2')
     st.caption('Predict recorded actions, review betting history, and measure agreement. This is not a GTO or EV solver.')
     if 'pb_hands' not in st.session_state:
         st.session_state.pb_hands=[parse_hand(SAMPLE,'Bundled example 1'),parse_hand(SAMPLE2,'Bundled example 2')]
@@ -197,26 +197,43 @@ def render_pluribus_trainer(db=None):
     answer=st.radio('Choose action', ['Fold','Check / call','Bet / raise'],
                     key=f'pb_pred_{idx}_{seat}_{cursor}',horizontal=True,
                     label_visibility='collapsed',disabled=st.session_state.pb_answer is not None)
-    confidence=st.select_slider('Confidence',options=[1,2,3,4,5],value=3,
-                               key=f'pb_conf_{idx}_{seat}_{cursor}',
-                               disabled=st.session_state.pb_answer is not None)
+    confidence=st.radio('Confidence (1 = guessing, 5 = very sure)',options=[1,2,3,4,5],index=2,
+                        horizontal=True,key=f'pb_conf_{idx}_{seat}_{cursor}',
+                        disabled=st.session_state.pb_answer is not None)
     if st.session_state.pb_answer is None:
         if st.button('Lock prediction and reveal',key='pb_reveal_v22',type='primary'):
             st.session_state.pb_answer=answer
             st.session_state.pb_results[key]={'guess':answer,'actual':action_class(actual),'street':street,'hand':h['_name'],'confidence':confidence,'hand_key':key}
-            if db is not None:
-                db.save_prediction(st.session_state.pb_session,key,answer,action_class(actual),street,{'hand':h['_name'],'confidence':confidence,'source':'PHH historical action'})
+            if db is not None and key not in st.session_state.get('pb_saved_keys', set()):
+                try:
+                    session_id=st.session_state.get('pb_session')
+                    if session_id is None:
+                        session_id=db.start_session('pluribus_prediction')
+                        st.session_state.pb_session=session_id
+                    db.save_prediction(session_id,key,answer,action_class(actual),street,{'hand':h['_name'],'confidence':confidence,'source':'PHH historical action'})
+                    st.session_state.setdefault('pb_saved_keys',set()).add(key)
+                except (AttributeError, ValueError, TypeError) as exc:
+                    st.warning(f'Prediction shown, but database save failed: {exc}')
             st.rerun()
     else:
         result=st.session_state.pb_results.get(key)
         guess=st.session_state.pb_answer
         correct=guess==action_class(actual)
-        (st.success if correct else st.warning)('Correct prediction!' if correct else 'Different from the historical action.')
-        st.markdown(f'**Your prediction:** {guess}  \n**Recorded Pluribus action:** {readable(actual,bb)}')
-        st.info(reasoning(h,at,actual,seat,bb))
-        st.write(f'**Confidence at prediction:** {st.session_state.pb_results.get(key,{}).get("confidence","not recorded")}/5')
-        st.markdown('**Montana transfer question:** Would this action still make sense against your local player pool, given different ranges, rake, and the $800 gross-pot cap? This is a reflection prompt, not a solver-verified answer.')
-        st.caption('A mismatch measures prediction accuracy, not whether your action would have lower EV. If you changed the action, later recorded actions would no longer be a valid continuation.')
+        from pluribus_metrics import summarize, mistake_insight, coaching_feedback
+        st.success('✓ Correct prediction · +10 agreement points') if correct else st.warning('Different from recorded action · 0 agreement points')
+        left,right=st.columns(2)
+        left.metric('You predicted',guess)
+        right.metric('Pluribus actually',action_class(actual))
+        st.caption(f'Actual action: {readable(actual,bb)} · Confidence: {st.session_state.pb_results.get(key,{}).get("confidence","—")}/5')
+        st.markdown('**Decision feedback**')
+        st.write(coaching_feedback(guess,action_class(actual),street,confidence))
+        with st.expander('Possible strategic context (not verified solver reasoning)',expanded=False):
+            st.info(reasoning(h,at,actual,seat,bb))
+            st.caption('This compares a prediction to one recorded action; it does not determine GTO correctness, EV, or the best Montana exploit.')
+        session_rows=list(st.session_state.pb_results.values())
+        summary=summarize(session_rows)
+        total=summary['overall']
+        st.caption(f'Session: {total["hits"]}/{total["n"]} matched ({total["accuracy"]}%) · {mistake_insight(session_rows)}')
         c1,c2=st.columns(2)
         with c1:
             if st.button('Next Pluribus decision',disabled=cursor+1>=len(decisions),key='pb_next_v22'):
@@ -237,17 +254,13 @@ def render_pluribus_trainer(db=None):
                 st.write(f'{players[parsed[0]]}: {readable(a,bb)}' if parsed and parsed[0]<len(players) else f'Board dealt: {a[5:]}')
         st.caption('PHH uses cc for both check and call, and cbr for bet and raise. These answer categories are historical predictions, not guaranteed legal alternatives at every decision. A recorded action does not establish GTO optimality.')
     st.divider()
-    st.subheader('Quick session feedback')
-    results=list(st.session_state.pb_results.values())
-    if results:
-        hits=sum(x['guess']==x['actual'] for x in results)
-        a,b,c=st.columns(3)
-        a.metric('Predictions',len(results));b.metric('Correct',hits);c.metric('Accuracy',f'{100*hits/len(results):.1f}%')
-        bystreet={}
-        for x in results:
-            n,k=bystreet.get(x['street'],(0,0))
-            bystreet[x['street']]=(n+1,k+int(x['guess']==x['actual']))
-        st.dataframe([{'Street':s,'Predictions':n,'Accuracy':f'{100*k/n:.1f}%'} for s,(n,k) in bystreet.items()],hide_index=True,use_container_width=True)
-        st.download_button('Download prediction history (JSON)',data=json.dumps(results,indent=2),file_name='pluribus_predictions.json',mime='application/json')
-    else:st.caption('Make your first prediction to start tracking accuracy.')
-    st.caption('Source: University of Toronto PHH dataset, Pluribus subset. Github-loaded hands are cached for 24 hours; prediction history is session-only unless downloaded.')
+    with st.expander('Session statistics and export',expanded=False):
+        from pluribus_metrics import summarize
+        results=list(st.session_state.pb_results.values())
+        if results:
+            m=summarize(results)['overall']
+            a,b,c=st.columns(3)
+            a.metric('Predictions',m['n']);b.metric('Correct',m['hits']);c.metric('Agreement',f'{m["accuracy"]}%')
+            st.download_button('Download session predictions (JSON)',data=json.dumps(results,indent=2),file_name='pluribus_predictions.json',mime='application/json')
+        else:
+            st.caption('Make your first prediction to begin tracking.')

@@ -3,7 +3,7 @@ import csv
 import io
 import json
 import streamlit as st
-from pluribus_metrics import summarize, weak_street
+from pluribus_metrics import summarize, weak_street, confusion_matrix, mistake_insight, recent_agreement
 
 
 def render_pluribus_dashboard(db=None):
@@ -33,6 +33,7 @@ def render_pluribus_dashboard(db=None):
     b.metric('Correct',total['hits'])
     c.metric('Action agreement',f"{total['accuracy']}%" if total['accuracy'] is not None else '—')
     if total['n']:
+        st.metric('Most recent 30 predictions',f"{recent_agreement(rows)['accuracy']}%")
         lo,hi=total['ci95']
         st.caption(f'Approximate 95% Wilson interval: {lo}–{hi}%. Repeated decisions from the same hand are correlated; interpret cautiously.')
     else:
@@ -46,10 +47,16 @@ def render_pluribus_dashboard(db=None):
     st.dataframe(action_rows,hide_index=True,use_container_width=True)
     weak=weak_street(m)
     if weak: st.info(f'Practice suggestion: focus on {weak.lower()} decisions. This is your lowest-agreement street with at least five recorded predictions.')
+    st.subheader('Prediction error patterns')
+    st.info(mistake_insight(rows))
+    cm=confusion_matrix(rows)
+    st.caption('Rows are your predictions; columns are the recorded Pluribus actions.')
+    st.dataframe([{'Your prediction':guess, **{actual:cm[guess][actual] for actual in cm[guess]}} for guess in cm],hide_index=True,use_container_width=True)
     st.subheader('Confidence calibration')
     calibrated=[dict(Confidence=i,Predictions=x['n'],**{'Accuracy (%)':x['accuracy']}) for i,x in m['by_confidence'].items()]
     st.dataframe(calibrated,hide_index=True,use_container_width=True)
     if not any(x['n'] for x in m['by_confidence'].values()):
         st.caption('Confidence calibration begins with new v1.9 predictions. Older records did not capture confidence.')
+    st.caption('Confidence is self-reported. High-confidence mismatches are review priorities, not proof of bad poker decisions.')
     st.download_button('Export prediction records (JSON)',json.dumps(rows,indent=2),file_name='pluribus_prediction_records.json',mime='application/json')
     st.caption('The six MCT mastery attributes must not receive verified GTO or exploit scores from historical Pluribus action agreement alone.')

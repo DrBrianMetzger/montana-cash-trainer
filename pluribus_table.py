@@ -95,13 +95,13 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     .pb-card{display:inline-flex;align-items:center;justify-content:center;width:32px;height:44px;background:white;border-radius:5px;border:1px solid #d5d5d5;font-weight:800;font-size:19px;box-shadow:1px 2px 4px #0004;margin:2px}
     .pb-seat .pb-card{width:25px;height:35px;font-size:15px}
     .pb-center{position:absolute;left:50%;top:49%;transform:translate(-50%,-50%);text-align:center;width:74%;font-size:15px}
-    .pb-action-strip{position:absolute;left:50%;bottom:17%;transform:translateX(-50%);max-width:80%;width:max-content;text-align:center;background:#102f29d9;border:1px solid #a4c5b3;border-radius:12px;padding:5px 10px;color:#fff;font-size:12px;line-height:1.35;z-index:2}
+    .pb-action-strip{position:absolute;left:50%;top:61%;transform:translateX(-50%);max-width:80%;width:max-content;text-align:center;background:#102f29d9;border:1px solid #a4c5b3;border-radius:12px;padding:5px 10px;color:#fff;font-size:12px;line-height:1.35;z-index:2}
     .pb-action-strip small{display:block;color:#c0dfcd;font-size:10px}
     .pb-back{display:inline-block;background:#f8f8f4;border:2px solid #e8e2d3;border-radius:4px;color:#33658a;font-weight:800;letter-spacing:-2px;font-size:18px;width:19px;height:28px;line-height:25px;margin:1px}
     .pb-chip{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:5px;z-index:3;white-space:nowrap}
     .pb-stack{position:relative;width:28px;height:28px}.pb-stack i{position:absolute;left:0;width:27px;height:12px;background:#b5413b;border:3px dashed #f9eee1;border-radius:50%;box-sizing:border-box}.pb-stack i:nth-child(1){top:13px}.pb-stack i:nth-child(2){top:8px}.pb-stack i:nth-child(3){top:3px}
     .pb-amount{font-weight:800;font-size:12px;background:#14282c;border:1px solid #ead3a4;border-radius:14px;padding:4px 7px}
-    @media(max-width:650px){.pb-action-strip{bottom:14%;font-size:10px;padding:4px 7px;max-width:75%}.pb-felt{height:290px;border-width:8px}.pb-seat{width:83px;font-size:9px}.pb-badge{width:34px;height:34px;font-size:10px}.pb-card{width:25px;height:35px;font-size:15px}.pb-center{font-size:12px}}
+    @media(max-width:650px){.pb-action-strip{top:61%;font-size:10px;padding:4px 7px;max-width:75%}.pb-felt{height:290px;border-width:8px}.pb-seat{width:83px;font-size:9px}.pb-badge{width:34px;height:34px;font-size:10px}.pb-card{width:25px;height:35px;font-size:15px}.pb-center{font-size:12px}}
     </style>''', unsafe_allow_html=True)
     seats = []
     for i, name in enumerate(players):
