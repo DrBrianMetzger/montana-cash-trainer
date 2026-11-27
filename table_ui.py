@@ -21,16 +21,16 @@ SEATS = [
 ]
 SCENARIOS = [
     {'title':'Isolation raise versus limpers','hero':'Ah Qh','board':'', 'pot':9,
-     'to_call':2,'action':'Preflop','description':'Three players limp for $2. You are on the button with A♥ Q♥. What is your plan?',
+     'to_call':2,'action':'Preflop','bettor':None,'bet_amount':0,'description':'Three players limp for $2. You are on the button with A♥ Q♥. What is your plan?',
      'feedback':'Consider an isolation raise for value against wide limping ranges. Sizing should reflect callers and your position; the best size depends on their tendencies.'},
     {'title':'Facing a short-stack open','hero':'Ts 9s','board':'','pot':18,
-     'to_call':15,'action':'Preflop','description':'An $80 stack opens to $15 from UTG. You hold T♠ 9♠ in the cutoff.',
+     'to_call':15,'action':'Preflop','bettor':'UTG','bet_amount':15,'description':'An $80 stack opens to $15 from UTG. You hold T♠ 9♠ in the cutoff.',
      'feedback':'The low stack-to-pot ratio reduces implied odds for suited connectors. Folding can be reasonable against a tight early-position range.'},
     {'title':'Top pair versus aggression','hero':'As Kh','board':'Ks 7h 2d','pot':72,
-     'to_call':24,'action':'Flop','description':'Lisa bets $24 into $48 on K♠ 7♥ 2♦. You hold A♠ K♥.',
+     'to_call':24,'action':'Flop','bettor':'BB','bet_amount':24,'description':'Lisa bets $24 into $48 on K♠ 7♥ 2♦. You hold A♠ K♥.',
      'feedback':'Calling can retain weaker hands and bluffs. Raising may build value, but evaluate the opponent’s continuing range and who else remains in the pot.'},
     {'title':'Multiway overpair','hero':'Qs Qh','board':'5s 6d 7c','pot':68,
-     'to_call':0,'action':'Flop','description':'You 3-bet QQ from the small blind; two players called. The flop is 5♠ 6♦ 7♣.',
+     'to_call':0,'action':'Flop','bettor':None,'bet_amount':0,'description':'You 3-bet QQ from the small blind; two players called. The flop is 5♠ 6♦ 7♣.',
      'feedback':'A connected multiway board favors more cautious continuation betting than a dry heads-up flop. Consider range interaction and likely calling hands.'},
 ]
 
@@ -60,6 +60,7 @@ def render_table(db=None):
     top1.subheader('Visual Practice Table')
     if top2.button('Next scenario', key='mt_visual_next', use_container_width=True):
         _new_scenario(); st.rerun()
+    show_bet_chips = st.toggle('🪙 Show bet chips', value=True, key='mt_show_bet_chips', help='Display the bettor’s chip stack and amount on the felt.')
     show_positions = st.toggle('🔘 Show position circles', value=True, key='mt_show_position_circles', help='Show large colored position badges at every seat, including the dealer button.')
     st.caption('Visual decision drills · 8 seats · $1/$2 · $800 gross pot cap · not a full-hand betting simulator')
     st.markdown('''<style>
@@ -76,6 +77,11 @@ def render_table(db=None):
     .mt-pos-badge.mt-late{background:#167c67}
     .mt-pos-badge.mt-hero{box-shadow:0 0 0 3px #ffdb71,0 2px 7px #0009}
     
+    .mt-bet{position:absolute;left:50%;top:50%;z-index:5;display:flex;align-items:center;gap:5px;transform:translate(-50%,-50%);pointer-events:none;white-space:nowrap}
+    .mt-chip-stack{position:relative;width:30px;height:30px;flex:none}
+    .mt-chip{position:absolute;left:0;width:27px;height:13px;border-radius:50%;border:3px dashed #f6f0d6;background:#b83c39;box-shadow:0 1px 2px #0008;box-sizing:border-box}
+    .mt-chip:nth-child(1){top:13px}.mt-chip:nth-child(2){top:8px}.mt-chip:nth-child(3){top:3px}
+    .mt-chip-amount{font-size:13px;font-weight:800;color:#fff;background:#152a2cdb;border:1px solid #e9d4a4;border-radius:12px;padding:3px 7px;text-shadow:0 1px 1px #000}
     .mt-seat b{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .mt-center{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);text-align:center;width:72%}
     .mt-cards{display:flex;gap:5px;justify-content:center;margin:10px 0}
@@ -91,9 +97,28 @@ def render_table(db=None):
         badge = (f'<span class="mt-pos-badge {badge_class} {"mt-hero" if hero else ""}" aria-label="Position {html.escape(pos)}">{"D" if pos == "BTN" else html.escape(pos)}</span>') if show_positions else ''
         extra = '<div class="mt-hero-cards">'+_card(s['hero'].split()[0])+_card(s['hero'].split()[1])+'</div>' if hero else ''
         seats.append(f'<div class="mt-seat {"hero" if hero else ""}" style="left:{x}%;top:{y}%"><b>{html.escape(name)}</b>{html.escape(pos)} · $400{badge}{extra}</div>')
+    # A bet marker is positioned toward the felt center, in front of the
+    # actual acting seat. The amount is explicit and is not inferred from pot.
+    chips_html = ''
+    bettor = s.get('bettor')
+    amount = s.get('bet_amount', 0)
+    if show_bet_chips and bettor and amount > 0:
+        matching = [(x,y) for _,pos,x,y in SEATS if pos == bettor]
+        if matching:
+            x,y = matching[0]
+            # Move ~14% of the table width toward center, 12% vertically.
+            chip_x = x + (50-x)*0.28
+            chip_y = y + (50-y)*0.30
+            chips_html = (
+                f'<div class="mt-bet" style="left:{chip_x:.1f}%;top:{chip_y:.1f}%" '
+                f'aria-label="{html.escape(bettor)} bets ${amount:g}">'
+                '<div class="mt-chip-stack"><span class="mt-chip"></span>'
+                '<span class="mt-chip"></span><span class="mt-chip"></span></div>'
+                f'<span class="mt-chip-amount">${amount:g}</span></div>'
+            )
     board=''.join(_card(t) for t in s['board'].split())
     center=f'<div class="mt-center"><div class="mt-meta">{html.escape(s["action"])} · POT ${s["pot"]:.0f}</div><div class="mt-cards">{board}</div><div class="mt-meta">${CAP-s["pot"]:.0f} remaining to cap</div></div>'
-    st.markdown('<div class="mt-felt">'+''.join(seats)+center+'</div>',unsafe_allow_html=True)
+    st.markdown('<div class="mt-felt">'+''.join(seats)+center+chips_html+'</div>',unsafe_allow_html=True)
     st.progress(min(1.0,s['pot']/CAP),text=f'Gross pot ${s["pot"]:.2f} / $800 (rake counts toward cap)')
     st.markdown(f'**{s["title"]}** · Scenario #{st.session_state.mt_visual_number}')
     st.write(s['description'])
