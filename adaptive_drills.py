@@ -2,6 +2,8 @@
 import streamlit as st
 from helena_course import visual_table
 from drill_engine import categories, generate, parse_records, pick_category, record_context, summary
+from hand_history import HandHistory
+from mastery_engine import skill_weights
 
 KEY='mct17'
 
@@ -48,6 +50,7 @@ def render_adaptive_drills(db):
                 if KEY+'_session' not in st.session_state:
                     st.session_state[KEY+'_session']=db.start_session('montana_practice',{'course':'adaptive_drills'})
                 db.decision(st.session_state[KEY+'_session'],'montana_practice',item['street'],action,context,feedback=item['reason'])
+                HandHistory().add('helena_drill', {**context, 'track':'Coaching alignment', 'agreed':context['matches_baseline'], 'skills':skill_weights(item['lesson']), 'hand':item['hand'], 'board':item.get('board',''), 'pot':item.get('pot'), 'position':item['position'], 'stack':item['stack'], 'question':item['question'], 'actions':item['actions'], 'reason':item['reason'], 'action':action}, category=item['lesson'], hand_id=item['id'])
                 st.session_state[KEY+'_answer']={'action':action,'context':context}
                 st.rerun()
     else:
