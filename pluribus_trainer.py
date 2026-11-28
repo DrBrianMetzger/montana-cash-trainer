@@ -12,6 +12,7 @@ import zipfile
 import streamlit as st
 from pluribus_table import render_pluribus_table
 from pluribus_library import load_index, filter_rows, choose_row, fetch_hand
+from pluribus_adaptive import choose_adaptive, weakest_categories
 
 SAMPLE = '''variant = 'NT'
 ante_trimming_status = true
@@ -133,11 +134,14 @@ def reasoning(h, at, actual, seat, bb):
     return f"**Possible strategic rationale (not Pluribus internal reasoning):** {context} {caveat} One observed action does not establish its strategy frequency or prove alternatives wrong."
 
 def render_pluribus_trainer(db=None):
-    st.header('♠ Pluribus Decision Lab · v2.6')
+    st.header('♠ Pluribus Decision Lab · v2.7')
     st.caption('Predict recorded actions, review betting history, and measure agreement. This is not a GTO or EV solver.')
     if 'pb_hands' not in st.session_state:
         st.session_state.pb_hands=[parse_hand(SAMPLE,'Bundled example 1'),parse_hand(SAMPLE2,'Bundled example 2')]
     if 'pb_results' not in st.session_state: st.session_state.pb_results={}
+    # An imported backup can restore adaptive evidence after a Streamlit restart.
+    # Existing app.py may also restore pb_results from its TrainingDB.
+    if 'pb_adaptive_history' not in st.session_state: st.session_state.pb_adaptive_history=[]
     if 'pb_index' not in st.session_state: st.session_state.pb_index=0
     if 'pb_cursor' not in st.session_state: st.session_state.pb_cursor=0
     if 'pb_answer' not in st.session_state: st.session_state.pb_answer=None
@@ -145,8 +149,6 @@ def render_pluribus_trainer(db=None):
     # GitHub index contains metadata only; fetch a single selected PHH hand.
     if 'pb_seen' not in st.session_state: st.session_state.pb_seen=[]
     if 'pb_start_cursor' not in st.session_state: st.session_state.pb_start_cursor=0
-    # Keep the historical-hand selector synchronized with programmatic selections.
-    if 'pb_hand_select_v22' not in st.session_state: st.session_state.pb_hand_select_v22=st.session_state.pb_index
     st.markdown('### Pluribus Library')
     try:
         catalog=load_index()
@@ -165,24 +167,52 @@ def render_pluribus_trainer(db=None):
         multiway=st.selectbox('Players in hand',['Any','Heads-up','Multiway'],key='pb_multiway_v26')
         # Random uses the full index by default, with optional position/spot filters.
         eligible=filter_rows(catalog,position,street_filter,spot,opponent,multiway)
-        if mode=='Adaptive':
-            # Weighted sampling toward streets where prediction accuracy is lower.
-            results=list(st.session_state.pb_results.values())
-            if results:
-                stats={k:[0,0] for k in ('Preflop','Flop','Turn','River')}
-                for r in results:
-                    k=r.get('street')
-                    if k in stats:
-                        stats[k][0]+=1
-                        stats[k][1]+=int(r.get('guess')==r.get('actual'))
-                # Rotate between weak streets; avoids claiming an actual mastery model.
-                street_rank=sorted(stats,key=lambda k:(stats[k][1]+1)/(stats[k][0]+2))
-                weak=[r for r in eligible if r['street']==street_rank[0]]
-                if weak: eligible=weak
-            st.caption('Adaptive sampling prioritizes your weakest observed street; this is not solver mastery.')
+        # Adaptive uses observed mistakes across position, street, spot and opponent.
+        # Previously saved session results can be restored via the backup uploader.
+        adaptive_records = list(st.session_state.pb_results.values()) + st.session_state.pb_adaptive_history
+        if mode == 'Adaptive':
+            st.caption('Adaptive: weighted practice by position, street and situation, with 25% random exploration. Prediction agreement, not GTO or EV.')
+            weak = weakest_categories(adaptive_records, limit=4)
+            if weak:
+                st.caption('Review priorities (at least 3 observations): ' + ' · '.join(
+                    f'{field.replace("_", " ")}: {value} ({g["correct"]}/{g["n"]})'
+                    for field, value, g in weak))
+            else:
+                st.caption('More completed decisions are needed to identify reliable review priorities.')
+        with st.expander('Adaptive history backup / restore', expanded=False):
+            st.caption('Streamlit Community Cloud may reset local storage. Download a backup and reimport it after a restart. Do not publish your scores in a public GitHub repository.')
+            import datetime
+            backup = {'format': 'mct-pluribus-adaptive-v1', 'records': adaptive_records}
+            st.download_button('Download my adaptive history (JSON)', json.dumps(backup, indent=2),
+                               file_name='mct_pluribus_adaptive_history.json', mime='application/json',
+                               key='pb_adaptive_export')
+            backup_file = st.file_uploader('Restore adaptive history JSON', type=['json'], key='pb_adaptive_restore_file')
+            if backup_file is not None and st.button('Import history', key='pb_adaptive_import'):
+                try:
+                    if backup_file.size > 5_000_000:
+                        raise ValueError('History backup exceeds 5 MB')
+                    data = json.loads(backup_file.getvalue().decode('utf-8'))
+                    if not isinstance(data, dict) or data.get('format') != 'mct-pluribus-adaptive-v1' or not isinstance(data.get('records'), list):
+                        raise ValueError('Not an MCT adaptive history backup')
+                    restored = [r for r in data['records'] if isinstance(r, dict) and all(k in r for k in ('guess', 'actual', 'street'))]
+                    if len(restored) > 100_000:
+                        raise ValueError('Too many history records')
+                    # Deduplicate by hand key when available; preserve historical observations.
+                    existing = {r.get('hand_key') for r in st.session_state.pb_results.values() if r.get('hand_key')}
+                    unique = {r.get('hand_key'): r for r in st.session_state.pb_adaptive_history if r.get('hand_key')}
+                    for record in restored:
+                        k = record.get('hand_key')
+                        if k and k not in existing:
+                            unique[k] = record
+                    st.session_state.pb_adaptive_history = list(unique.values())
+                    st.success(f'Restored {len(st.session_state.pb_adaptive_history)} historical decisions.')
+                    st.rerun()
+                except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    st.error(f'Could not import history: {exc}')
         st.caption(f'{len(eligible):,} matching decision spots')
         if st.button('Deal random matching spot',type='primary',disabled=not eligible,key='pb_deal_library'):
-            selected=choose_row(eligible,set(st.session_state.pb_seen))
+            selected=(choose_adaptive(eligible, set(st.session_state.pb_seen), adaptive_records)
+                      if mode == 'Adaptive' else choose_row(eligible, set(st.session_state.pb_seen)))
             if selected:
                 try:
                     hand=fetch_hand(selected['path'])
@@ -198,7 +228,6 @@ def render_pluribus_trainer(db=None):
                     if selected['action_index'] not in decisions:
                         raise ValueError('Indexed decision not found in source hand')
                     st.session_state.pb_index=lib_idx
-                    st.session_state.pb_hand_select_v22=lib_idx
                     st.session_state.pb_cursor=decisions.index(selected['action_index'])
                     st.session_state.pb_start_cursor=st.session_state.pb_cursor
                     st.session_state.pb_seen.append(selected['id'])
@@ -220,9 +249,7 @@ def render_pluribus_trainer(db=None):
                 if not any(x['_name']==hand['_name'] for x in st.session_state.pb_hands):
                     st.session_state.pb_hands.append(hand)
                 st.session_state.pb_index=next(i for i,x in enumerate(st.session_state.pb_hands) if x['_name']==hand['_name'])
-                st.session_state.pb_hand_select_v22=st.session_state.pb_index
                 st.session_state.pb_cursor=0
-                st.session_state.pb_start_cursor=0
                 st.session_state.pb_answer=None
                 st.success(f"Loaded {path}")
                 st.rerun()
@@ -235,17 +262,19 @@ def render_pluribus_trainer(db=None):
                 imported=parse_uploads(uploaded)
                 st.session_state.pb_hands.extend(imported)
                 st.session_state.pb_index=len(st.session_state.pb_hands)-len(imported)
-                st.session_state.pb_hand_select_v22=st.session_state.pb_index
                 st.session_state.pb_cursor=0
                 st.session_state.pb_answer=None
                 st.success(f'Imported {len(imported)} hands into this session.')
                 st.rerun()
             except (ValueError,UnicodeDecodeError,zipfile.BadZipFile) as exc: st.error(str(exc))
     hands=st.session_state.pb_hands
-    idx=st.selectbox('Choose historical hand',range(len(hands)),format_func=lambda i:f'{hands[i]["_name"]} — hand {hands[i].get("hand","?")}',key='pb_hand_select_v22')
+    idx=st.selectbox('Choose historical hand',range(len(hands)),index=min(st.session_state.pb_index,len(hands)-1),format_func=lambda i:f'{hands[i]["_name"]} — hand {hands[i].get("hand","?")}',key='pb_hand_select_v22')
     if idx!=st.session_state.pb_index:
         st.session_state.pb_index=idx;st.session_state.pb_cursor=0;st.session_state.pb_start_cursor=0;st.session_state.pb_answer=None
     h=hands[idx]; players=h['players']
+    # Indexed metadata provides the exact category for each decision in the hand.
+    catalog_for_hand = {r['action_index']: r for r in catalog
+                        if h.get('_name') == 'Pluribus ' + r['path']}
     seats=[i for i,name in enumerate(players) if name=='Pluribus']
     if not seats:
         st.warning('No Pluribus seat found. Select another hand for Pluribus prediction training.')
@@ -257,9 +286,6 @@ def render_pluribus_trainer(db=None):
     # The cursor may equal len(decisions): the hand is complete.
     cursor=min(st.session_state.pb_cursor,len(decisions))
     hand_prefix=f'{h["_name"]}|{h.get("hand","")}|{seat}|'
-    # A reused library slot must not reuse a different hand's answer widgets.
-    import hashlib
-    widget_hand_id=hashlib.sha256(hand_prefix.encode('utf-8')).hexdigest()[:12]
     if cursor == len(decisions):
         from pluribus_metrics import summarize, mistake_insight
         completed=[]
@@ -295,6 +321,7 @@ def render_pluribus_trainer(db=None):
                 f'<div style="color:#c8d5d0;font-size:12px">Confidence: {int(r["confidence"])}/5</div>'
                 f'</div>',unsafe_allow_html=True)
         st.info(mistake_insight(completed))
+        st.caption('Adaptive records position/spot when indexed metadata is available. Your score measures agreement with Pluribus, not decision EV.')
         with st.expander('Review strategic context',expanded=False):
             for i,(action_idx,recorded) in enumerate(decisions[st.session_state.get("pb_start_cursor",0):],1):
                 st.markdown(f'**Decision {i}** · {street_at(h["actions"],action_idx)}')
@@ -303,14 +330,11 @@ def render_pluribus_trainer(db=None):
         with c1:
             if st.button('Replay this hand',key='pb_replay_completed'):
                 st.session_state.pb_cursor=0
-                st.session_state.pb_start_cursor=0
                 st.session_state.pb_answer=None
                 st.rerun()
         with c2:
             if st.button('Next hand',key='pb_next_hand_completed',disabled=idx+1>=len(hands)):
                 st.session_state.pb_index=idx+1
-                st.session_state.pb_hand_select_v22=idx+1
-                st.session_state.pb_start_cursor=0
                 st.session_state.pb_cursor=0
                 st.session_state.pb_answer=None
                 st.rerun()
@@ -319,7 +343,10 @@ def render_pluribus_trainer(db=None):
 
     at,actual=decisions[cursor]
     street=street_at(h['actions'],at)
+    meta = catalog_for_hand.get(at, {})
     st.markdown(f'**{street} · Decision {cursor+1}/{len(decisions)}**')
+    if meta:
+        st.caption(f'Position: {meta.get("position", "?")} · Spot: {meta.get("spot", "?")} · Last aggressor: {meta.get("opponent_position") or "None"}')
     render_pluribus_table(h,seat,at,bb,True,True)
     previous=[]
     for action in h['actions'][:at]:
@@ -329,18 +356,20 @@ def render_pluribus_trainer(db=None):
     key=f'{hand_prefix}{at}'
     st.markdown('**What will Pluribus do?**')
     answer=st.radio('Choose action',['Fold','Check / call','Bet / raise'],
-                    key=f'pb_pred_{widget_hand_id}_{at}',horizontal=True,
+                    key=f'pb_pred_{idx}_{seat}_{cursor}',horizontal=True,
                     label_visibility='collapsed')
     confidence=st.radio('Confidence (1 = guessing, 5 = very sure)',options=[1,2,3,4,5],index=2,
-                        horizontal=True,key=f'pb_conf_{widget_hand_id}_{at}')
+                        horizontal=True,key=f'pb_conf_{idx}_{seat}_{cursor}')
     if st.button('Lock prediction & continue' if cursor+1<len(decisions) else 'Finish hand & show score',
-                 key=f'pb_submit_{widget_hand_id}_{at}',type='primary'):
+                 key=f'pb_submit_{idx}_{cursor}',type='primary'):
         # Save the prediction but do not reveal the recorded action until hand end.
         # Replaying an already scored decision does not overwrite its first answer.
         if key not in st.session_state.pb_results:
             st.session_state.pb_results[key]={
                 'guess':answer,'actual':action_class(actual),'street':street,
-                'hand':h['_name'],'confidence':confidence,'hand_key':key
+                'hand':h['_name'],'confidence':confidence,'hand_key':key,
+                'position':meta.get('position',''),'spot':meta.get('spot',''),
+                'opponent_position':meta.get('opponent_position','')
             }
             if db is not None and key not in st.session_state.get('pb_saved_keys',set()):
                 try:
@@ -349,7 +378,9 @@ def render_pluribus_trainer(db=None):
                         session_id=db.start_session('pluribus_prediction')
                         st.session_state.pb_session=session_id
                     db.save_prediction(session_id,key,answer,action_class(actual),street,
-                                       {'hand':h['_name'],'confidence':confidence,'source':'PHH historical action'})
+                                       {'hand':h['_name'],'confidence':confidence,'source':'PHH historical action',
+                                        'position':meta.get('position',''),'spot':meta.get('spot',''),
+                                        'opponent_position':meta.get('opponent_position','')})
                     st.session_state.setdefault('pb_saved_keys',set()).add(key)
                 except (AttributeError,ValueError,TypeError) as exc:
                     st.warning(f'Prediction recorded in this session, but database save failed: {exc}')
@@ -363,7 +394,7 @@ def render_pluribus_trainer(db=None):
         st.code('\n'.join(previous) or 'No player actions yet',language=None)
         replay=[a for a in h['actions'][:at] if player_action(a) is not None or a.startswith('d db ')]
         if replay:
-            step=st.slider('Replay earlier actions',0,len(replay),len(replay),key=f'pb_replay_{widget_hand_id}_{at}')
+            step=st.slider('Replay earlier actions',0,len(replay),len(replay),key=f'pb_replay_{idx}_{cursor}')
             if step:
                 a=replay[step-1]; parsed=player_action(a)
                 st.write(f'{players[parsed[0]]}: {readable(a,bb)}' if parsed and parsed[0]<len(players) else f'Board dealt: {a[5:]}')
