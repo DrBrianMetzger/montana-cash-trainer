@@ -3,21 +3,25 @@
 Input: original helena-2009-sample.zip or extracted .jsonl.gz.
 Unverifiable opportunities are excluded, never imputed.
 """
-import argparse,collections,csv,gzip,io,json,pathlib,re,zipfile
+import argparse,collections,csv,gzip,io,json,pathlib,re,zipfile,sys
 from datetime import datetime,timezone
 
 METRICS=['vpip','pfr','three_bet','flop_cbet','turn_cbet','river_cbet','check_raise','af_bets_raises','af_calls']
 
 def open_hands(path):
+    if not path.is_file():
+        raise FileNotFoundError(f'Hand sample not found: {path.resolve()}')
     if path.suffix=='.zip':
         with zipfile.ZipFile(path) as z:
             name=next((n for n in z.namelist() if n.endswith('.jsonl.gz')),None)
-            if not name: raise ValueError('No .jsonl.gz inside ZIP')
+            if not name: raise ValueError(f'No .jsonl.gz inside ZIP: {path}; contents={z.namelist()}')
             with gzip.open(z.open(name),'rt',encoding='utf-8') as f:
                 for line in f: yield json.loads(line)
-    else:
+    elif path.name.endswith('.jsonl.gz'):
         with gzip.open(path,'rt',encoding='utf-8') as f:
             for line in f: yield json.loads(line)
+    else:
+        raise ValueError(f'Expected .zip or .jsonl.gz input, received {path}')
 
 def bump(c,key,yes):
     c[key+'_opp']+=1
@@ -106,6 +110,8 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('--input',required=True);ap.add_argument('--output',default='build/pool_stats');ap.add_argument('--max-hands',type=int,default=0)
     args=ap.parse_args(); out=pathlib.Path(args.output);out.mkdir(parents=True,exist_ok=True)
     groups=collections.defaultdict(collections.Counter);quality=collections.Counter();total=0
+    print(f'Input: {pathlib.Path(args.input).resolve()}',flush=True)
+    print(f'Output: {out.resolve()}',flush=True)
     for h in open_hands(pathlib.Path(args.input)):
         if args.max_hands and total>=args.max_hands:break
         total+=1
@@ -123,8 +129,18 @@ def main():
         for m in ('three_bet','flop_cbet','turn_cbet','river_cbet','check_raise'):
             row[m+'_pct']='';row[m+'_status']='PENDING validated opportunity replay'
         rows.append(row)
-    with (out/'historical_pool_stats.csv').open('w',newline='') as f:
-        w=csv.DictWriter(f,fieldnames=rows[0].keys());w.writeheader();w.writerows(rows)
+    print(f'Finished reading: {total:,} hands; {len(rows)} summary groups; quality={dict(quality)}',flush=True)
+    if not rows:
+        report={'source':'2009 online hand history, not Helena live', 'hands_processed':total,
+                'quality':dict(quality), 'status':'NO_DATA',
+                'error':'No summary rows produced. Check the input archive, file selection, and source run ID.',
+                'input':str(pathlib.Path(args.input)), 'generated_utc':datetime.now(timezone.utc).isoformat()}
+        (out/'validation_report.json').write_text(json.dumps(report,indent=2))
+        (out/'historical_pool_stats.csv').write_text('dimension,group,player_hand_observations,hands_processed,vpip_yes,vpip_opp,vpip_pct,pfr_yes,pfr_opp,pfr_pct\n')
+        print(json.dumps(report,indent=2),flush=True)
+        raise SystemExit('ERROR: zero hand records summarized; diagnostic report written. Verify input file and successful source run ID.')
+    with (out/'historical_pool_stats.csv').open('w',newline='',encoding='utf-8') as f:
+        w=csv.DictWriter(f,fieldnames=list(rows[0].keys()));w.writeheader();w.writerows(rows)
     report={'source':'2009 online hand history, not Helena live','hands_processed':total,'quality':dict(quality),'generated_utc':datetime.now(timezone.utc).isoformat(),
         'status':'Phase 1 descriptive metrics; advanced opportunity stats intentionally withheld',
         'notes':['Blinds are excluded from VPIP. Preflop raise counts toward VPIP and PFR.',
