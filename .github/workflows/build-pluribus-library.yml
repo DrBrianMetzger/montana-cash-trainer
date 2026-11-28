@@ -1,26 +1,45 @@
 name: Build Pluribus Hand Library
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   index:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout MCT
+      - name: Checkout Montana Cash Game Trainer
         uses: actions/checkout@v4
-      - name: Checkout public Pluribus PHH source
+        with:
+          persist-credentials: true
+
+      - name: Checkout public Pluribus PHH dataset
         uses: actions/checkout@v4
         with:
           repository: uoftcprg/phh-dataset
-          ref: main
           path: phh-source
           persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Build position and decision index
-        run: python build_pluribus_index.py --source phh-source/data/pluribus --output data/pluribus_index.json.gz
+        run: |
+          mkdir -p data
+          python build_pluribus_index.py --source phh-source/data/pluribus --output data/pluribus_index.json.gz
+
       - name: Commit generated index
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/pluribus_index.json.gz
-          git diff --cached --quiet || (git commit -m "Build Pluribus decision index" && git push)
+          if git diff --cached --quiet; then
+            echo "Index is already up to date."
+          else
+            git commit -m "Build Pluribus decision index"
+            git push
+          fi
