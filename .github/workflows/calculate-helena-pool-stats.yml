@@ -1,0 +1,38 @@
+name: Calculate 2009 Historical Pool Stats
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'Successful Build Helena 2009 Hand Sample run ID (e.g. 46173855972 for older run; use SUCCESSFUL run)'
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  calculate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download hand sample artifact from successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          mkdir -p source
+          gh run download "$RUN_ID" -n helena-2009-sample -D source
+          find source -maxdepth 2 -type f -print
+      - name: Calculate historical statistics
+        run: |
+          INPUT=$(find source -type f \( -name 'helena_2009_100k.jsonl.gz' -o -name 'helena-2009-sample.zip' \) | head -n 1)
+          test -n "$INPUT" || { echo 'Sample missing. Check source_run_id and artifact retention.'; exit 1; }
+          python calculate_pool_stats.py --input "$INPUT" --output build/pool_stats
+      - name: Upload statistical tables
+        uses: actions/upload-artifact@v4
+        with:
+          name: helena-2009-pool-stats
+          path: build/pool_stats/
+          retention-days: 90
