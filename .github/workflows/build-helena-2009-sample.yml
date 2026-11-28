@@ -1,0 +1,28 @@
+name: Build Helena 2009 Hand Sample
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dataset reader
+        run: pip install 'datasets>=3,<5' 'pyarrow>=17'
+      - name: Build 100k sample
+        run: python import_2009_hands.py --target 100000 --seed 20261128 --max-scanned 5000000
+      - name: Upload sample and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: helena-2009-sample
+          path: |
+            build/helena_2009_100k.jsonl.gz
+            build/helena_2009_manifest.json
+          retention-days: 30
+          if-no-files-found: warn
