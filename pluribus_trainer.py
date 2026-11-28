@@ -75,6 +75,18 @@ def player_action(a):
     if len(p)<2 or not p[0].startswith('p') or not p[0][1:].isdigit(): return None
     return int(p[0][1:])-1,p[1],p[2] if len(p)>2 else None
 
+def is_betting_decision(action, seat=None):
+    """Only PHH fold, check/call and bet/raise actions are trainable.
+
+    PHH also records showdown/muck and other player events; those are not
+    decisions and must never appear as predictions or in the scorecard.
+    """
+    parsed = player_action(action)
+    return (parsed is not None
+            and (seat is None or parsed[0] == seat)
+            and parsed[1] in ('f', 'cc', 'cbr'))
+
+
 def readable(a,bb):
     p=player_action(a)
     if p is None:return a
@@ -135,7 +147,7 @@ def reasoning(h, at, actual, seat, bb):
     return f"**Possible strategic rationale (not Pluribus internal reasoning):** {context} {caveat} One observed action does not establish its strategy frequency or prove alternatives wrong."
 
 def render_pluribus_trainer(db=None):
-    st.header('♠ Pluribus Decision Lab · v2.7')
+    st.header('♠ Pluribus Decision Lab · v2.8')
     st.caption('Predict recorded actions, review betting history, and measure agreement. This is not a GTO or EV solver.')
     if 'pb_hands' not in st.session_state:
         st.session_state.pb_hands=[parse_hand(SAMPLE,'Bundled example 1'),parse_hand(SAMPLE2,'Bundled example 2')]
@@ -228,7 +240,7 @@ def render_pluribus_trainer(db=None):
                         hands.append(hand);lib_idx=len(hands)-1
                     else: hands[lib_idx]=hand
                     seat=hand['players'].index('Pluribus')
-                    decisions=[i for i,a in enumerate(hand['actions']) if (pa:=player_action(a)) is not None and pa[0]==seat]
+                    decisions=[i for i,a in enumerate(hand['actions']) if is_betting_decision(a, seat)]
                     if selected['action_index'] not in decisions:
                         raise ValueError('Indexed decision not found in source hand')
                     st.session_state.pb_index=lib_idx
@@ -290,7 +302,7 @@ def render_pluribus_trainer(db=None):
         return
     seat=seats[0]
     bb=max([float(x) for x in h['blinds_or_straddles'] if float(x)>0] or [100])
-    decisions=[(i,a) for i,a in enumerate(h['actions']) if (p:=player_action(a)) is not None and p[0]==seat]
+    decisions=[(i,a) for i,a in enumerate(h['actions']) if is_betting_decision(a, seat)]
     if not decisions: st.info('No Pluribus decisions in this hand.');return
     # The cursor may equal len(decisions): the hand is complete.
     cursor=min(st.session_state.pb_cursor,len(decisions))
@@ -404,7 +416,7 @@ def render_pluribus_trainer(db=None):
         st.write(f'Starting stack: {float(h["starting_stacks"][seat])/bb:g} BB · Players at start: {len(players)}')
         detailed=reconstruct(h,at,bb)['records']
         st.code('\n'.join(f'{street}: {event["player"]} {event["label"]}' for street,events in detailed.items() for event in events) or 'No player actions yet',language=None)
-        replay=[a for a in h['actions'][:at] if player_action(a) is not None or a.startswith('d db ')]
+        replay=[a for a in h['actions'][:at] if is_betting_decision(a) or a.startswith('d db ')]
         if replay:
             step=st.slider('Replay earlier actions',0,len(replay),len(replay),key=f'pb_replay_{idx}_{cursor}')
             if step:
