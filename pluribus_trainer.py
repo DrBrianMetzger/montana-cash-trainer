@@ -10,7 +10,8 @@ import html
 import tomllib
 import zipfile
 import streamlit as st
-from pluribus_table import render_pluribus_table
+from pluribus_table import render_pluribus_table, infer_positions
+from pluribus_action_context import render_recap, reconstruct
 from pluribus_library import load_index, filter_rows, choose_row, fetch_hand
 from pluribus_adaptive import choose_adaptive, weakest_categories
 
@@ -159,14 +160,17 @@ def render_pluribus_trainer(db=None):
         mode=st.radio('Training mode',['Random','Targeted','Adaptive'],horizontal=True,key='pb_mode_v26')
         col1,col2=st.columns(2)
         with col1:
-            position=st.selectbox('Pluribus position',['Any','UTG','HJ','CO','BTN','SB','BB'],key='pb_position_v26')
+            position=st.selectbox('Pluribus position',['Any','LJ','HJ','CO','BTN','SB','BB'],key='pb_position_v26')
             street_filter=st.selectbox('Street',['Any','Preflop','Flop','Turn','River'],key='pb_street_v26')
         with col2:
             spot=st.selectbox('Situation',['Any','Unopened pot','Facing an open','Facing blind raise','Facing a 3-bet','Facing a 4-bet+','No bet yet','Facing a bet'],key='pb_spot_v26')
-            opponent=st.selectbox('Last aggressor position',['Any','UTG','HJ','CO','BTN','SB','BB'],key='pb_opponent_v26')
+            opponent=st.selectbox('Last aggressor position',['Any','LJ','HJ','CO','BTN','SB','BB'],key='pb_opponent_v26')
         multiway=st.selectbox('Players in hand',['Any','Heads-up','Multiway'],key='pb_multiway_v26')
         # Random uses the full index by default, with optional position/spot filters.
-        eligible=filter_rows(catalog,position,street_filter,spot,opponent,multiway)
+        eligible=filter_rows(catalog,
+                             "UTG" if position=="LJ" else position,
+                             street_filter,spot,
+                             "UTG" if opponent=="LJ" else opponent,multiway)
         # Adaptive uses observed mistakes across position, street, spot and opponent.
         # Previously saved session results can be restored via the backup uploader.
         adaptive_records = list(st.session_state.pb_results.values()) + st.session_state.pb_adaptive_history
@@ -353,6 +357,7 @@ def render_pluribus_trainer(db=None):
     st.markdown(f'**{street} · Decision {cursor+1}/{len(decisions)}**')
     if meta:
         st.caption(f'Position: {meta.get("position", "?")} · Spot: {meta.get("spot", "?")} · Last aggressor: {meta.get("opponent_position") or "None"}')
+    render_recap(h,seat,at,bb,infer_positions(h))
     render_pluribus_table(h,seat,at,bb,True,True)
     previous=[]
     for action in h['actions'][:at]:
@@ -394,10 +399,11 @@ def render_pluribus_trainer(db=None):
         st.session_state.pb_answer=None
         st.rerun()
     with st.expander('Hand history, replay & technical details',expanded=False):
-        st.caption('Seat circles identify PHH seats, not verified BTN/CO/UTG positions. Other players’ hole cards are hidden.')
+        st.caption('Six-max positions are inferred from blind seats and preflop action order when consistent. Other players’ hole cards are hidden.')
         st.write(f'Pluribus cards: {hole_for(h["actions"],seat)} · Board: {board_at(h["actions"],at)}')
         st.write(f'Starting stack: {float(h["starting_stacks"][seat])/bb:g} BB · Players at start: {len(players)}')
-        st.code('\n'.join(previous) or 'No player actions yet',language=None)
+        detailed=reconstruct(h,at,bb)['records']
+        st.code('\n'.join(f'{street}: {event["player"]} {event["label"]}' for street,events in detailed.items() for event in events) or 'No player actions yet',language=None)
         replay=[a for a in h['actions'][:at] if player_action(a) is not None or a.startswith('d db ')]
         if replay:
             step=st.slider('Replay earlier actions',0,len(replay),len(replay),key=f'pb_replay_{idx}_{cursor}')

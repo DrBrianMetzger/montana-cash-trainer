@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import re
 import streamlit as st
+from pluribus_action_context import reconstruct
 
 # Clockwise seats around oval; positions are derived from conventional blind assignments.
 COORDS = [(50, 9), (80, 23), (80, 77), (50, 91), (20, 77), (20, 23)]
@@ -96,11 +97,11 @@ def infer_positions(hand: dict) -> list[str] | None:
     if first is None or int(first.split()[0][1:]) - 1 != (bb + 1) % 6:
         return None
     labels = [''] * 6
-    for offset, label in enumerate(['SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN']):
+    for offset, label in enumerate(['SB', 'BB', 'LJ', 'HJ', 'CO', 'BTN']):
         labels[(sb + offset) % 6] = label
     return labels
 
-POSITION_COLORS = {'SB':'#a84a3b', 'BB':'#a84a3b', 'UTG':'#555f8b',
+POSITION_COLORS = {'SB':'#a84a3b', 'BB':'#a84a3b', 'LJ':'#555f8b',
                    'HJ':'#17836f', 'CO':'#17836f', 'BTN':'#edc457'}
 
 def last_aggression(hand: dict, decision_idx: int, bb: float) -> dict | None:
@@ -133,7 +134,7 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     if count != len(players):
         st.info('Visual table currently supports up to six seats.')
         return
-    # PHH seating order is preserved; without button metadata, don't fabricate BTN/CO/UTG.
+    # PHH seating order is preserved; without button metadata, don't fabricate BTN/CO/LJ.
     hero_cards = []
     for action in hand['actions']:
         if action.startswith(f'd dh p{hero+1} '):
@@ -172,44 +173,19 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
         seats.append(f'<div class="pb-seat {cls}" style="left:{x}%;top:{y}%"><span class="pb-name">{html.escape(str(name))}</span>{hero_position}{state["stacks"][i]/bb:.1f} BB{badge}<div>{hole}</div></div>')
     board=''.join(card_html(c) for c in state['board']) or '<div>Preflop</div>'
     center=f'<div class="pb-center"><div>{board}</div><div style="margin-top:8px">Pot: {state["pot"]/bb:.1f} BB</div></div>'
-    chip=''
-    agg = last_aggression(hand, decision_idx, bb)
-    if show_chips and agg is not None and 0 <= agg['seat'] < count:
-        i = agg['seat']
-        x,y = COORDS[i]
-        # Keep chips inside the felt and away from player name / hole-card boxes.
-        cx = x + (50-x)*.37
-        cy = y + (50-y)*.37
-        chip = (f'<div class="pb-chip" style="left:{cx}%;top:{cy}%">'
-                f'<span class="pb-stack"><i></i><i></i><i></i></span>'
-                f'</div>')
-    # One concise action rail, outside the felt: no overlap with cards or seats.
-    # Folded seats are already dimmed, so do not repeat their folds here.
-    current_street=[]
-    aggression=0
-    for action in hand['actions'][:decision_idx]:
-        parts=action.split()
-        if parts[:2] == ['d','db']:
-            current_street=[]
-            aggression=0
-            continue
-        if len(parts)<2 or not re.fullmatch(r'p\\d+',parts[0]):
-            continue
-        si=int(parts[0][1:])-1
-        if not 0<=si<len(players) or parts[1]=='f':
-            continue
-        name=html.escape(str(players[si]))
-        pos=html.escape(positions[si]) if positions else f'Seat {si+1}'
-        if parts[1]=='cbr' and len(parts)>2:
-            aggression+=1
-            try: amount=f'{float(parts[2])/bb:g} BB'
-            except (ValueError,ZeroDivisionError): amount='? BB'
-            verb=('Open' if aggression==1 else f'{aggression+1}-bet') if not state['board'] else ('Bet' if aggression==1 else 'Raise')
-            current_street.append(f'<b>{pos} {name}</b>: {verb} to {amount}')
-        elif parts[1]=='cc':
-            # Distinguish a check from a call using previous street contributions.
-            # For a call, use the contribution amount from the raw action state.
-            current_street.append(f'<b>{pos} {name}</b>: Check / call')
-    # Compact history highlights the most recent non-fold decisions, including BTN calls.
-    rail='<div class="pb-rail">'+(' <span class="pb-rail-sep">·</span> '.join(current_street[-3:]) if current_street else 'No voluntary actions yet')+'</div>'
+    chips=[]
+    context=reconstruct(hand,decision_idx,bb)
+    if show_chips:
+        for i,bet in context['live_bets'].items():
+            if i>=count or i in context['folded']: continue
+            x,y=COORDS[i]
+            cx=x+(50-x)*.37
+            cy=y+(50-y)*.37
+            chips.append(f'<div class="pb-chip" style="left:{cx}%;top:{cy}%">'
+                         f'<span class="pb-stack"><i></i><i></i><i></i></span>'
+                         f'<span class="pb-amount">{html.escape(bet["label"])}</span></div>')
+    chip=''.join(chips)
+    current=context['records'][context['street']]
+    last_actions=[f'<b>{html.escape(str(x["player"]))}</b> {html.escape(x["label"])}' for x in current if x['label']!='folds']
+    rail='<div class="pb-rail">'+(' <span class="pb-rail-sep">→</span> '.join(last_actions[-3:]) if last_actions else f'No action yet on {context["street"].lower()}')+'</div>'
     st.markdown('<div class="pb-felt">'+''.join(seats)+center+chip+'</div>'+rail,unsafe_allow_html=True)
