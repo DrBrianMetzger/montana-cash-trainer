@@ -1,27 +1,24 @@
-# Helena Cash Lab v1.1 — Real Player Pool
+# MCT Population Comparison Dashboard — install in GitHub browser
 
-## Step 1 — Create the cloud tables (once)
-1. Open Supabase → your MCT project → SQL Editor → New query.
-2. Open `HELENA_PLAYER_POOL_SETUP.sql` from this ZIP, copy all text, paste it into SQL Editor, and click **Run**.
-3. The script creates two private tables and seeds the 13 player aliases. It preserves existing aliases if rerun.
+1. Open `DrBrianMetzger/montana-cash-trainer` on GitHub, branch `main`.
+2. Upload **population_dashboard.py** to the repository root (alongside `app.py`).
+3. Upload the three included files to the repository's **data/** folder: `historical_pool_stats.csv`, `validation_report.json`, and `pluribus_hud_reference.csv`. Do not upload the ZIP itself into the repository.
+4. Open the current **app.py** on GitHub and click the pencil (Edit).
+5. Add this import near the other imports:
 
-## Step 2 — Update GitHub
-1. Open the root of your Montana Cash Game Trainer GitHub repository.
-2. Upload `helena_player_pool.py` (new file).
-3. Replace `helena_cash_lab.py` with the version in this ZIP.
-4. If you have not installed Helena Cash Lab v1.0 yet, also upload `app.py` from this ZIP. If you already installed v1.0, **do not replace your current app.py**; it is unchanged in this patch.
-5. Commit changes. Streamlit Community Cloud normally redeploys after the commit.
+```python
+from population_dashboard import render_population_dashboard
+```
 
-## Step 3 — Test
-1. Open Helena Cash Lab → **Real Helena Player Pool**.
-2. Select Adam; confirm his initial qualitative TAG notes.
-3. Open **Add player** and create Tina.
-4. Open **Log hand / observation**, choose Tina, HJ, Limp, 98o, and enter your observation.
-5. Refresh the browser. Confirm Tina and the observation remain. They are stored in Supabase.
+6. Locate the `sections=[...]` navigation list. Add `'Population Comparison Dashboard'` as an item in that list (e.g., immediately after `'Pluribus Dashboard'`).
+7. Locate the navigation chain with `elif page=='Pluribus Dashboard':`. Add this branch before the `High Stakes Decision Lab` branch:
 
-## Privacy and evidence
-- Player aliases and poker observations are stored in Supabase, **not** committed to GitHub.
-- The server-side SUPABASE_KEY must remain in Streamlit Secrets. Do not put it in code or screenshots.
-- The Supabase SQL intentionally does not create public/browser-access policies. Use the server-side service-role key already configured for MCT.
-- Do not include identifying personal information about players. Avoid treating qualitative reads as measured frequencies.
-- This patch does not yet make real player profiles control the synthetic hand generator. That is the next development stage.
+```python
+elif page=='Population Comparison Dashboard':
+    render_population_dashboard()
+```
+
+8. Click **Commit changes**. Streamlit Community Cloud will redeploy automatically from GitHub.
+9. Open the app, select **Population Comparison Dashboard**, and confirm 8-handed VPIP = 19.9%, PFR = 9.0%, and 139,728 player-hand observations.
+
+**No new pip packages, Supabase tables, secrets, or GitHub Actions are needed.** Existing app modules remain unchanged except for the two small navigation additions. Uploaded Helena/modern CSV files are per-session inputs; they are not yet persisted to Supabase. The included Pluribus reference numbers are community-reported and should not be represented as raw-hand calculations.
