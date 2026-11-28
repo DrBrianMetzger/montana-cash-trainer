@@ -23,10 +23,10 @@ def load_high_stakes_seed(path):
         return {hand['id']: hand for line in source if line.strip() if (hand := json.loads(line))}
 
 
-def render_high_stakes_room():
+def render_high_stakes_room(db):
     # Isolated High Stakes UI; Pluribus state and scoring are untouched.
     from high_stakes_visual import render_high_stakes_room as render_visual_room
-    render_visual_room(load_high_stakes_seed)
+    render_visual_room(load_high_stakes_seed, db)
 
 
 st.set_page_config(page_title='Montana Cash Game Trainer',page_icon='♠',layout='wide')
@@ -130,7 +130,7 @@ elif page=='Pluribus Decision Lab':
 elif page=='Pluribus Dashboard':
     render_pluribus_dashboard(db)
 elif page=='High Stakes Decision Lab':
-    render_high_stakes_room()
+    render_high_stakes_room(db)
 elif page=='GTO+ Strategy Library':
     mode=st.radio('GTO+ Training Tools',['Screenshot Library','Solver Explorer'],horizontal=True,key='gto_tool_mode')
     if mode=='Screenshot Library':

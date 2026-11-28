@@ -1,0 +1,266 @@
+diff --git a/app.py b/app.py
+index 398f166..8dd67ed 100644
+--- a/app.py
++++ b/app.py
+@@ -23,10 +23,10 @@ def load_high_stakes_seed(path):
+         return {hand['id']: hand for line in source if line.strip() if (hand := json.loads(line))}
+ 
+ 
+-def render_high_stakes_room():
++def render_high_stakes_room(db):
+     # Isolated High Stakes UI; Pluribus state and scoring are untouched.
+     from high_stakes_visual import render_high_stakes_room as render_visual_room
+-    render_visual_room(load_high_stakes_seed)
++    render_visual_room(load_high_stakes_seed, db)
+ 
+ 
+ st.set_page_config(page_title='Montana Cash Game Trainer',page_icon='♠',layout='wide')
+@@ -130,7 +130,7 @@ elif page=='Pluribus Decision Lab':
+ elif page=='Pluribus Dashboard':
+     render_pluribus_dashboard(db)
+ elif page=='High Stakes Decision Lab':
+-    render_high_stakes_room()
++    render_high_stakes_room(db)
+ elif page=='GTO+ Strategy Library':
+     mode=st.radio('GTO+ Training Tools',['Screenshot Library','Solver Explorer'],horizontal=True,key='gto_tool_mode')
+     if mode=='Screenshot Library':
+diff --git a/helena_player_pool.py b/helena_player_pool.py
+index ff25088..d1c8bf6 100644
+--- a/helena_player_pool.py
++++ b/helena_player_pool.py
+@@ -33,12 +33,12 @@ class PoolStore:
+         self.base = cloud.url.split('/rest/v1/')[0] + '/rest/v1/' if cloud else None
+         self.key = cloud.key if cloud else None
+ 
+-    def request(self, table, method='GET', params=None, record=None):
++    def request(self, table, method='GET', params=None, record=None, prefer='return=representation'):
+         if not self.cloud:
+             raise RuntimeError('Supabase is not configured. Profile changes cannot be saved persistently.')
+         url = self.base + table + ('?' + urlencode(params) if params else '')
+         headers = {'apikey':self.key,'Authorization':'Bearer '+self.key,'Content-Type':'application/json',
+-                   'Accept':'application/json','Prefer':'return=representation'}
++                   'Accept':'application/json','Prefer':prefer}
+         data = json.dumps(record).encode() if record is not None else None
+         try:
+             with urlopen(Request(url,data=data,headers=headers,method=method),timeout=12) as res:
+diff --git a/high_stakes/setup_observations.sql b/high_stakes/setup_observations.sql
+new file mode 100644
+index 0000000..00047cc
+--- /dev/null
++++ b/high_stakes/setup_observations.sql
+@@ -0,0 +1,18 @@
++create table if not exists public.mct_high_stakes_observations (
++    id uuid primary key,
++    created_at timestamptz not null default now(),
++    player text not null check (char_length(player) between 1 and 60),
++    kind text not null check (kind in ('Specific hand', 'General tendency', 'Showdown')),
++    shorthand text not null check (char_length(shorthand) between 1 and 8000),
++    parsed jsonb not null check (jsonb_typeof(parsed) = 'array'),
++    source_url text not null default '',
++    source_timestamp text not null default '',
++    shown_cards text not null default ''
++);
++
++create index if not exists mct_high_stakes_observations_player_created
++    on public.mct_high_stakes_observations (player, created_at desc, id desc);
++
++alter table public.mct_high_stakes_observations enable row level security;
++revoke all on public.mct_high_stakes_observations from anon, authenticated;
++grant select, insert on public.mct_high_stakes_observations to service_role;
+diff --git a/high_stakes_log.py b/high_stakes_log.py
+new file mode 100644
+index 0000000..3e717f5
+--- /dev/null
++++ b/high_stakes_log.py
+@@ -0,0 +1,144 @@
++"""Manual observations for watched high-stakes hands."""
++import re
++from urllib.parse import urlsplit
++from uuid import uuid4
++
++import streamlit as st
++
++from helena_player_pool import PoolStore, clean_name
++
++
++TABLE = 'mct_high_stakes_observations'
++PLAYERS = ('PR0DIGY', 'Garrett Adelstein', 'Linus Loeliger')
++STREET = re.compile(r'^(preflop|flop|turn|river)\b\s*:?\s*', re.I)
++BOARD = re.compile(r'^((?:(?:10|[2-9TJQKA])[shdc♠♥♦♣]\s*){1,5})(?=\s|:|$)', re.I)
++CARD = re.compile(r'(10|[2-9TJQKA])([shdc♠♥♦♣])', re.I)
++VERBS = {
++    'x': 'checks', 'check': 'checks', 'checks': 'checks',
++    'f': 'folds', 'fold': 'folds', 'folds': 'folds',
++    'c': 'calls', 'call': 'calls', 'calls': 'calls',
++    'b': 'bets', 'bet': 'bets', 'bets': 'bets',
++    'r': 'raises to', 'raise': 'raises to', 'raises': 'raises to',
++    'open': 'opens to', 'opens': 'opens to', 'limp': 'limps', 'limps': 'limps',
++    'jam': 'goes all-in', 'shove': 'goes all-in', 'all-in': 'goes all-in',
++    **{alias: f'{n}-bets to' for n in range(3, 6) for alias in (f'{n}b', f'{n}-bet')},
++}
++ACTION = re.compile(
++    r'(?P<actor>[\w .+\'-]+?)\s+(?P<verb>'
++    + '|'.join(map(re.escape, VERBS)) +
++    r')(?:\s+(?:to\s+)?(?P<size>[$€£]?\d[\d,.]*(?:\s*(?:bb|[km]))?))?',
++    re.I,
++)
++
++
++def preview_rows(note):
++    street = 'Preflop'
++    rows = []
++    for part in re.split(r'[;\n]|,(?!\d)', note):
++        part = part.strip()
++        if not part:
++            continue
++        heading = STREET.match(part)
++        if heading:
++            street = heading[1].title()
++            part = part[heading.end():]
++            board = BOARD.match(part)
++            if board:
++                suits = dict(s='♠', h='♥', d='♦', c='♣')
++                cards = ' '.join(rank.upper() + suits.get(suit.lower(), suit)
++                                 for rank, suit in CARD.findall(board[1]))
++                rows.append({'street': street, 'board': cards})
++                part = part[board.end():].lstrip(' :')
++        if not part:
++            continue
++        action = ACTION.fullmatch(part)
++        if action and len(action['actor'].split()) <= 3:
++            actor, verb, size = action.group('actor', 'verb', 'size')
++            label = VERBS[verb.lower()]
++            if not size:
++                label = label.removesuffix(' to')
++            rows.append({'street': street, 'actor': actor, 'verb': verb.lower(),
++                         'amount': size, 'text': ' '.join(filter(None, (actor, label, size)))})
++        else:
++            rows.append({'street': street, 'note': part})
++    return rows
++
++
++def show_preview(rows):
++    for row in rows:
++        value = row.get('board') or row.get('text')
++        if value:
++            st.text(f"{row['street']} · {value}")
++        else:
++            st.text(f"Original note · {row['note']}")
++
++
++def render_log(store, players):
++    player = st.selectbox('Player', list(dict.fromkeys((*PLAYERS, *sorted(players), 'Other player'))),
++                          key='hs_log_player')
++    alias = st.text_input('Player name or alias', key='hs_log_alias') if player == 'Other player' else player
++    kind = st.radio('Record type', ('Specific hand', 'General tendency', 'Showdown'),
++                    horizontal=True, key='hs_log_kind')
++    if 'hs_log_id' not in st.session_state:
++        st.session_state.hs_log_id = str(uuid4())
++    with st.container():
++        editor, preview = st.columns(2)
++        note = editor.text_area('Poker shorthand or observation', height=165, max_chars=8000,
++                                placeholder='CO opens 3bb, BTN 3b 10bb, CO calls\nFlop Qs8d4c: CO x, BTN b 7bb',
++                                key='hs_log_note')
++        rows = preview_rows(note)
++        with preview:
++            st.markdown('**Formatted preview**')
++            if rows:
++                show_preview(rows)
++            else:
++                st.caption('Enter a hand or a quick observation.')
++    with st.expander('Source and revealed cards'):
++        source = st.text_input('Source URL (optional)', max_chars=2048, key='hs_log_source')
++        timestamp = st.text_input('Video timestamp (optional)', max_chars=80, key='hs_log_timestamp')
++        cards = st.text_input('Player hole cards (if revealed)', max_chars=60, key='hs_log_cards')
++    if st.button('Save observation', type='primary', key='hs_log_save'):
++        try:
++            if not note.strip():
++                raise ValueError('Enter a hand or observation before saving.')
++            source = source.strip()
++            if source:
++                parsed = urlsplit(source)
++                if parsed.scheme not in ('https', 'http') or not parsed.hostname:
++                    raise ValueError('Enter a valid http or https source URL.')
++            record = dict(id=st.session_state.hs_log_id, player=clean_name(alias), kind=kind,
++                          shorthand=note.strip(), parsed=rows, source_url=source,
++                          source_timestamp=timestamp.strip(), shown_cards=cards.strip())
++            store.request(TABLE, 'POST', params={'on_conflict': 'id'}, record=record,
++                          prefer='resolution=ignore-duplicates,return=minimal')
++        except (ValueError, RuntimeError) as exc:
++            st.error(str(exc))
++        else:
++            st.session_state.hs_log_saved = True
++            st.rerun()
++
++
++def render_saved(store):
++    player = st.text_input('Filter by exact player name (optional)', key='hs_log_filter').strip()
++    params = {'order': 'created_at.desc,id.desc', 'limit': 50}
++    page = int(st.number_input('Page', min_value=1, step=1, key='hs_log_page'))
++    params['offset'] = (page - 1) * params['limit']
++    if player:
++        params['player'] = 'eq.' + player
++    try:
++        records = store.request(TABLE, params=params)
++    except RuntimeError as exc:
++        st.error(str(exc))
++        return
++    if not records:
++        st.info('No saved observations on this page.')
++    for record in records:
++        with st.expander(f"{record['player']} · {record['kind']} · {record['created_at'][:10]}"):
++            st.text(record['shorthand'])
++            show_preview(record['parsed'])
++            if record['shown_cards']:
++                st.text(f"Revealed cards · {record['shown_cards']}")
++            if record['source_url']:
++                st.text(record['source_url'])
++            if record['source_timestamp']:
++                st.text(f"Video timestamp · {record['source_timestamp']}")
+diff --git a/high_stakes_visual.py b/high_stakes_visual.py
+index a054a10..edf1470 100644
+--- a/high_stakes_visual.py
++++ b/high_stakes_visual.py
+@@ -132,11 +132,39 @@ def render_table(spot, selected_player):
+     st.caption('Stacks are starting stacks; pot is at the start of the current street. Anonymous folds are not assigned to seats.')
+ 
+ 
+-def render_high_stakes_room(load_seed):
+-    """High Stakes room; intentionally does not write Pluribus state or database."""
+-    from high_stakes.trainer import decisions, reveal
++def render_high_stakes_room(load_seed, db=None):
++    from helena_player_pool import PoolStore
++    from high_stakes_log import render_log, render_saved
+ 
+     st.header('High Stakes Decision Lab')
++    if st.session_state.pop('hs_log_saved', False):
++        for key in ('hs_log_id', 'hs_log_note', 'hs_log_source', 'hs_log_timestamp', 'hs_log_cards'):
++            st.session_state.pop(key, None)
++        st.success('Observation saved.')
++
++    mode = st.radio('High Stakes tools', ('Decision training', 'Log hand / observation', 'Saved observations'),
++                    horizontal=True, label_visibility='collapsed', key='hs_v_mode')
++    if mode == 'Decision training':
++        render_decision_training(load_seed)
++        return
++
++    store = PoolStore(getattr(db, 'cloud', None))
++    if not store.cloud:
++        st.info('Connect Supabase to log and review observations.')
++        return
++    if mode == 'Saved observations':
++        render_saved(store)
++        return
++    try:
++        hands = load_seed(Path(__file__).resolve().parent / 'high_stakes' / 'seed' / 'hands.jsonl')
++    except (OSError, ValueError, KeyError):
++        hands = {}
++    render_log(store, {player for hand in hands.values() for player in hand.get('drill_players', [])})
++
++
++def render_decision_training(load_seed):
++    from high_stakes.trainer import decisions, reveal
++
+     seed = Path(__file__).resolve().parent / 'high_stakes' / 'seed' / 'hands.jsonl'
+     try:
+         hands = load_seed(seed)
