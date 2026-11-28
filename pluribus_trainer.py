@@ -402,7 +402,7 @@ def render_pluribus_trainer(db=None):
                                         'opponent_position':meta.get('opponent_position',''),
                                         'action_index':at,'path':h.get('_name','').removeprefix('Pluribus ')})
                     st.session_state.setdefault('pb_saved_keys',set()).add(key)
-                except (AttributeError,ValueError,TypeError) as exc:
+                except (AttributeError,ValueError,TypeError,RuntimeError) as exc:
                     st.warning(f'Prediction recorded in this session, but database save failed: {exc}')
         st.session_state.pb_cursor=cursor+1
         st.session_state.pb_answer=None

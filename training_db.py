@@ -1,4 +1,4 @@
-"""Shared SQLite store. Cloud local disk is ephemeral; use full JSON backup."""
+"""SQLite with optional durable Supabase Pluribus prediction storage."""
 import json, sqlite3, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +14,16 @@ class TrainingDB:
     def __init__(self, path=None):
         self.path=str(path or Path(__file__).with_name('trainer.sqlite3'))
         self.initialize()
+        self.cloud = None
+        self.cloud_error = None
+        try:
+            import streamlit as st
+            url, key = st.secrets.get('SUPABASE_URL'), st.secrets.get('SUPABASE_KEY')
+            if url and key:
+                from supabase_store import SupabaseStore
+                self.cloud = SupabaseStore(url, key)
+        except (ImportError, FileNotFoundError, KeyError):
+            pass
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10)
         db.row_factory=sqlite3.Row
@@ -40,20 +50,82 @@ class TrainingDB:
         with self.connect() as db: return db.execute(f'PRAGMA table_info({table})').fetchall()
     def rows(self,table):
         if table not in TABLES: raise ValueError('Unknown table')
-        with self.connect() as db: return [dict(x) for x in db.execute(f'SELECT * FROM {table}')]
+        with self.connect() as db:
+            local = [dict(x) for x in db.execute(f'SELECT * FROM {table}')]
+        if table == 'pluribus_predictions' and self.cloud:
+            try:
+                from supabase_store import remote_to_local
+                remote = [remote_to_local(r) for r in self.cloud.all_predictions()]
+                self.cloud_error = None
+                merged = {r['hand_key']: r for r in local}
+                merged.update({r['hand_key']: r for r in remote})
+                return sorted(merged.values(), key=lambda r: r.get('created_utc') or '')
+            except RuntimeError as exc:
+                self.cloud_error = str(exc)
+        return local
     def start_session(self,source,metadata=None):
         if source not in SOURCES: raise ValueError('Unknown source')
         key=uid(); self.insert('sessions',dict(id=key,created_utc=now(),source=source,metadata=json.dumps(metadata or {}))); return key
     def decision(self,session_id,source,street,action,context=None,feedback='',hand_id=None):
         if source not in SOURCES: raise ValueError('Unknown source')
         key=uid(); self.insert('decisions',dict(id=key,session_id=session_id,hand_id=hand_id,created_utc=now(),source=source,street=street,action=action,context=json.dumps(context or {}),feedback=feedback)); return key
-    def save_prediction(self,session_id,hand_key,guess,actual,street,context=None):
+    def _sync_prediction(self, hand_key, guess, actual, street, context, created_utc):
+        if not self.cloud:
+            return
+        meta = dict(context or {})
+        meta['hand_key'] = hand_key
+        record = dict(decision_id=hand_key, trainer='pluribus',
+                      hand_id=str(meta.get('hand') or hand_key.split('|')[0]),
+                      player='Pluribus', street=street, situation=str(meta.get('spot') or ''),
+                      predicted_action=guess, recorded_action=actual, correct=(guess == actual),
+                      confidence=meta.get('confidence'), metadata=meta)
+        try:
+            self.cloud.insert_if_absent(record)
+            self.cloud_error = None
+        except RuntimeError as exc:
+            self.cloud_error = str(exc)
+            raise RuntimeError('Prediction saved locally, but Supabase did not confirm saving: ' + str(exc)) from exc
+
+    def save_prediction(self, session_id, hand_key, guess, actual, street, context=None):
+        # Cloud is authoritative for already-scored historical decisions.
+        if self.cloud:
+            remote = self.rows('pluribus_predictions')
+            if self.cloud_error:
+                raise RuntimeError('Cannot verify cloud duplicates: ' + self.cloud_error)
+            if any(r['hand_key'] == hand_key for r in remote):
+                return False
         with self.connect() as db:
-            existing=db.execute('SELECT * FROM pluribus_predictions WHERE hand_key=?',(hand_key,)).fetchone()
-        if existing: return False
-        decision_id=self.decision(session_id,'pluribus_prediction',street,guess,dict(context or {},recorded_action=actual))
-        self.insert('pluribus_predictions',dict(id=uid(),decision_id=decision_id,hand_key=hand_key,guess=guess,actual=actual,street=street,created_utc=now()))
+            existing = db.execute('SELECT * FROM pluribus_predictions WHERE hand_key=?', (hand_key,)).fetchone()
+        if existing:
+            self._sync_prediction(hand_key, guess, actual, street, context, now())
+            return False
+        decision_id = self.decision(session_id, 'pluribus_prediction', street, guess,
+                                    dict(context or {}, recorded_action=actual))
+        self.insert('pluribus_predictions', dict(id=uid(), decision_id=decision_id,
+                    hand_key=hand_key, guess=guess, actual=actual, street=street, created_utc=now()))
+        self._sync_prediction(hand_key, guess, actual, street, context, now())
         return True
+
+    def _local_predictions(self):
+        with self.connect() as db:
+            return [dict(r) for r in db.execute('SELECT * FROM pluribus_predictions')]
+
+    def sync_local_predictions(self):
+        """Manual migration of older SQLite predictions; includes saved decision context."""
+        if not self.cloud:
+            raise RuntimeError('Supabase credentials are not configured.')
+        sent = 0
+        with self.connect() as db:
+            for r in self._local_predictions():
+                decision = db.execute('SELECT context FROM decisions WHERE id=?', (r['decision_id'],)).fetchone()
+                try:
+                    context = json.loads(decision['context']) if decision else {}
+                except (ValueError, TypeError):
+                    context = {}
+                self._sync_prediction(r['hand_key'], r['guess'], r['actual'], r['street'], context, r['created_utc'])
+                sent += 1
+        return sent
+
     def save_reference(self,item):
         data=dict(item); image=data.pop('image_b64',None)
         self.insert('gto_references',dict(id=str(data['id']),data=json.dumps(data),updated_utc=now()),replace=True)

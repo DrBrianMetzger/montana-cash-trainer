@@ -51,7 +51,20 @@ with st.sidebar:
     st.header('Training rooms')
     page=st.radio('Navigate',sections,key='navigation')
     st.divider()
-    st.caption('Local SQLite storage on Streamlit Community Cloud is temporary. Export backups regularly.')
+    if db.cloud:
+        if db.cloud_error:
+            st.error('Supabase unavailable: ' + db.cloud_error)
+        else:
+            st.success('Supabase configured for Pluribus predictions')
+        if st.button('Sync local Pluribus history to Supabase', key='sync_pluribus_cloud'):
+            try:
+                n = db.sync_local_predictions()
+                st.success(f'Checked {n} local predictions against Supabase.')
+            except RuntimeError as exc:
+                st.error(str(exc))
+    else:
+        st.warning('Supabase not configured; Pluribus results are local only.')
+    st.caption('Other training data still uses temporary local SQLite. Keep backups for those modules.')
     st.download_button('Download complete backup',db.backup(),file_name='montana_training_backup.json',mime='application/json')
     uploaded=st.file_uploader('Restore complete backup',type=['json'],key='full_restore')
     if uploaded and st.button('Restore shared database'):
