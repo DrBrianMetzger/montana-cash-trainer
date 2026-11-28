@@ -1,27 +1,35 @@
-# Montana Cash Game Trainer — Pluribus v2.9 Coaching & Dashboard
+# High Stakes Decision Lab — visual room patch (review build)
 
-## Upload these four files to the ROOT of your existing GitHub repository
+## Scope and source status
 
-1. `pluribus_trainer.py` — replaces existing v2.8 trainer. Keeps green table, action recap, random/targeted/adaptive modes, scoring, and hand-history replay. Adds decision-specific coaching links in **Review strategic context**. Excludes non-betting/showdown PHH records from prediction decisions.
-2. `pluribus_dashboard.py` — replaces existing dashboard. Adds **Review a recorded decision** selector and button that loads the exact public PHH hand on demand. Requires at least 20 observations before a directional error-pattern claim.
-3. `pluribus_metrics.py` — replaces existing metrics. Suppresses premature leak conclusions and preserves legacy unkeyed rows rather than silently discarding them.
-4. `pluribus_coaching.py` — NEW module. Shows cards, board, pot, call amount, previous street-by-street action, pot odds where applicable, conditional poker theory, and a separately labeled Helena exploitative hypothesis.
+This is a review patch prepared from the **uploaded app.py** and the **411-hand CoinPoker JSONL** available in the conversation. The actual current GitHub checkout and `high_stakes/trainer.py` were **not accessible** in the execution environment. This package is **not** a verified modification of the live GitHub repository. The updated `app.py` is based on the uploaded file and must be diffed against current main before replacing it.
 
-**Do not replace** your `app.py`, `pluribus_table.py`, `pluribus_action_context.py`, `pluribus_library.py`, `pluribus_adaptive.py`, index, or GitHub Action. Your existing app sidebar must already expose Pluribus Decision Dashboard. If not, the dashboard needs a navigation entry in app.py.
+## Changes
 
-## Installation without a terminal
+- `high_stakes_visual.py` — new Streamlit room, with the same green felt, cards, seat badges, action recap, decision form, reveal card, and isolated `hs_v_*` keys. Reuses `card_html` and `POSITION_COLORS` from `pluribus_table.py`.
+- `app.py` — replaces only the previous inline High Stakes renderer with a wrapper calling the new module. Existing Pluribus sidebar and prediction synchronization code is otherwise unchanged **relative to the uploaded app.py**.
+- `test_high_stakes_visual.py` — unit tests for 411 seed count, board visibility, anonymous folds, sizing and 2–10 seat coordinates.
 
-Open your existing GitHub repository > Add file > Upload files. Upload the four Python files at repository root and commit to main. If GitHub does not overwrite existing files through upload, open each existing file > pencil/Edit > replace contents > Commit. New module `pluribus_coaching.py` can be uploaded normally. Streamlit Community Cloud should redeploy automatically.
+## Installation into current repo
 
-## Design / limitations
+1. Add `high_stakes_visual.py` at repository root.
+2. In **current** `app.py`, preserve the existing `load_high_stakes_seed` and sidebar navigation. Replace the **body** of `render_high_stakes_room()` with:
 
-- Coaching is deterministic, source-grounded teaching guidance; **not** a live solver, EV calculation, GTO frequency, or Pluribus internal reasoning.
-- Helena assumptions (underbluff, value-heavy bets/calls) are explicitly hypothetical, not measured population statistics.
-- Decision coaching fetches only selected public Pluribus hands. Older database rows without a recoverable PHH path/action index cannot be deep-linked, but new session records can.
-- Historical scorecard still measures agreement with observed Pluribus actions, not poker correctness.
-- Streamlit Community Cloud persistence still depends on your current database/backup arrangement.
-- **No live cloud deployment was performed**; Python syntax checks and local pure-function tests passed. Test end-to-end in Streamlit after commit.
+```python
+def render_high_stakes_room():
+    from high_stakes_visual import render_high_stakes_room as render_visual_room
+    render_visual_room(load_high_stakes_seed)
+```
 
-## Test cases
+3. Keep existing `high_stakes/trainer.py`, `high_stakes/seed/hands.jsonl`, `pluribus_table.py`, and all Pluribus files unchanged. Do **not** overwrite current `app.py` with the bundled copy without comparing first.
+4. Optional: add `test_high_stakes_visual.py` at repo root and run `python -m unittest test_high_stakes_visual.py`.
 
-`python -m unittest test_coaching.py` — verifies non-decision PHH exclusion, no future action in coaching, and Helena assumption label. (Optional; test file included.)
+## Important caveats
+
+- The UI calls the existing `high_stakes.trainer.decisions()` and `reveal()` API exactly as the uploaded `app.py` did. The `reveal()` function is called **only after** a guess is locked.
+- The UI assumes `spot['history']` is already truncated **before** the decision by the existing trainer. This cannot be verified without its source. Check this before deployment to avoid exposing the answer in history.
+- `spot['board']` is limited to 0/3/4/5 cards according to the decision street. Unknown opponent hole cards remain face-down. No opponent hole cards are displayed, even when the source hand has showdown cards.
+- Starting stacks and street-start pot are labeled as such, not estimated current stacks or pot.
+- Anonymous folds are not assigned to any named player.
+- The 411-hand JSONL was locally inspected and a copy used for testing. The user-specified **28 decision spots** for PR0DIGY/River/150+/known cards could not be verified without the actual `high_stakes/trainer.py` implementation.
+- No browser-based Streamlit, narrow-viewport, next/guess/reveal, alternate-player, or Pluribus regression check was possible in this environment. Run those on the current app after integrating.
