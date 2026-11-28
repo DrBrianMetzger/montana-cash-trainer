@@ -145,6 +145,8 @@ def render_pluribus_trainer(db=None):
     # GitHub index contains metadata only; fetch a single selected PHH hand.
     if 'pb_seen' not in st.session_state: st.session_state.pb_seen=[]
     if 'pb_start_cursor' not in st.session_state: st.session_state.pb_start_cursor=0
+    # Keep the historical-hand selector synchronized with programmatic selections.
+    if 'pb_hand_select_v22' not in st.session_state: st.session_state.pb_hand_select_v22=st.session_state.pb_index
     st.markdown('### Pluribus Library')
     try:
         catalog=load_index()
@@ -196,6 +198,7 @@ def render_pluribus_trainer(db=None):
                     if selected['action_index'] not in decisions:
                         raise ValueError('Indexed decision not found in source hand')
                     st.session_state.pb_index=lib_idx
+                    st.session_state.pb_hand_select_v22=lib_idx
                     st.session_state.pb_cursor=decisions.index(selected['action_index'])
                     st.session_state.pb_start_cursor=st.session_state.pb_cursor
                     st.session_state.pb_seen.append(selected['id'])
@@ -217,7 +220,9 @@ def render_pluribus_trainer(db=None):
                 if not any(x['_name']==hand['_name'] for x in st.session_state.pb_hands):
                     st.session_state.pb_hands.append(hand)
                 st.session_state.pb_index=next(i for i,x in enumerate(st.session_state.pb_hands) if x['_name']==hand['_name'])
+                st.session_state.pb_hand_select_v22=st.session_state.pb_index
                 st.session_state.pb_cursor=0
+                st.session_state.pb_start_cursor=0
                 st.session_state.pb_answer=None
                 st.success(f"Loaded {path}")
                 st.rerun()
@@ -230,13 +235,14 @@ def render_pluribus_trainer(db=None):
                 imported=parse_uploads(uploaded)
                 st.session_state.pb_hands.extend(imported)
                 st.session_state.pb_index=len(st.session_state.pb_hands)-len(imported)
+                st.session_state.pb_hand_select_v22=st.session_state.pb_index
                 st.session_state.pb_cursor=0
                 st.session_state.pb_answer=None
                 st.success(f'Imported {len(imported)} hands into this session.')
                 st.rerun()
             except (ValueError,UnicodeDecodeError,zipfile.BadZipFile) as exc: st.error(str(exc))
     hands=st.session_state.pb_hands
-    idx=st.selectbox('Choose historical hand',range(len(hands)),index=min(st.session_state.pb_index,len(hands)-1),format_func=lambda i:f'{hands[i]["_name"]} — hand {hands[i].get("hand","?")}',key='pb_hand_select_v22')
+    idx=st.selectbox('Choose historical hand',range(len(hands)),format_func=lambda i:f'{hands[i]["_name"]} — hand {hands[i].get("hand","?")}',key='pb_hand_select_v22')
     if idx!=st.session_state.pb_index:
         st.session_state.pb_index=idx;st.session_state.pb_cursor=0;st.session_state.pb_start_cursor=0;st.session_state.pb_answer=None
     h=hands[idx]; players=h['players']
@@ -251,6 +257,9 @@ def render_pluribus_trainer(db=None):
     # The cursor may equal len(decisions): the hand is complete.
     cursor=min(st.session_state.pb_cursor,len(decisions))
     hand_prefix=f'{h["_name"]}|{h.get("hand","")}|{seat}|'
+    # A reused library slot must not reuse a different hand's answer widgets.
+    import hashlib
+    widget_hand_id=hashlib.sha256(hand_prefix.encode('utf-8')).hexdigest()[:12]
     if cursor == len(decisions):
         from pluribus_metrics import summarize, mistake_insight
         completed=[]
@@ -294,11 +303,14 @@ def render_pluribus_trainer(db=None):
         with c1:
             if st.button('Replay this hand',key='pb_replay_completed'):
                 st.session_state.pb_cursor=0
+                st.session_state.pb_start_cursor=0
                 st.session_state.pb_answer=None
                 st.rerun()
         with c2:
             if st.button('Next hand',key='pb_next_hand_completed',disabled=idx+1>=len(hands)):
                 st.session_state.pb_index=idx+1
+                st.session_state.pb_hand_select_v22=idx+1
+                st.session_state.pb_start_cursor=0
                 st.session_state.pb_cursor=0
                 st.session_state.pb_answer=None
                 st.rerun()
@@ -317,12 +329,12 @@ def render_pluribus_trainer(db=None):
     key=f'{hand_prefix}{at}'
     st.markdown('**What will Pluribus do?**')
     answer=st.radio('Choose action',['Fold','Check / call','Bet / raise'],
-                    key=f'pb_pred_{idx}_{seat}_{cursor}',horizontal=True,
+                    key=f'pb_pred_{widget_hand_id}_{at}',horizontal=True,
                     label_visibility='collapsed')
     confidence=st.radio('Confidence (1 = guessing, 5 = very sure)',options=[1,2,3,4,5],index=2,
-                        horizontal=True,key=f'pb_conf_{idx}_{seat}_{cursor}')
+                        horizontal=True,key=f'pb_conf_{widget_hand_id}_{at}')
     if st.button('Lock prediction & continue' if cursor+1<len(decisions) else 'Finish hand & show score',
-                 key=f'pb_submit_{idx}_{cursor}',type='primary'):
+                 key=f'pb_submit_{widget_hand_id}_{at}',type='primary'):
         # Save the prediction but do not reveal the recorded action until hand end.
         # Replaying an already scored decision does not overwrite its first answer.
         if key not in st.session_state.pb_results:
@@ -351,7 +363,7 @@ def render_pluribus_trainer(db=None):
         st.code('\n'.join(previous) or 'No player actions yet',language=None)
         replay=[a for a in h['actions'][:at] if player_action(a) is not None or a.startswith('d db ')]
         if replay:
-            step=st.slider('Replay earlier actions',0,len(replay),len(replay),key=f'pb_replay_{idx}_{cursor}')
+            step=st.slider('Replay earlier actions',0,len(replay),len(replay),key=f'pb_replay_{widget_hand_id}_{at}')
             if step:
                 a=replay[step-1]; parsed=player_action(a)
                 st.write(f'{players[parsed[0]]}: {readable(a,bb)}' if parsed and parsed[0]<len(players) else f'Board dealt: {a[5:]}')
