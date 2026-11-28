@@ -228,6 +228,7 @@ def render_pluribus_trainer(db=None):
                     if selected['action_index'] not in decisions:
                         raise ValueError('Indexed decision not found in source hand')
                     st.session_state.pb_index=lib_idx
+                    st.session_state['pb_hand_select_v22']=lib_idx
                     st.session_state.pb_cursor=decisions.index(selected['action_index'])
                     st.session_state.pb_start_cursor=st.session_state.pb_cursor
                     st.session_state.pb_seen.append(selected['id'])
@@ -249,6 +250,7 @@ def render_pluribus_trainer(db=None):
                 if not any(x['_name']==hand['_name'] for x in st.session_state.pb_hands):
                     st.session_state.pb_hands.append(hand)
                 st.session_state.pb_index=next(i for i,x in enumerate(st.session_state.pb_hands) if x['_name']==hand['_name'])
+                st.session_state['pb_hand_select_v22']=st.session_state.pb_index
                 st.session_state.pb_cursor=0
                 st.session_state.pb_answer=None
                 st.success(f"Loaded {path}")
@@ -262,12 +264,15 @@ def render_pluribus_trainer(db=None):
                 imported=parse_uploads(uploaded)
                 st.session_state.pb_hands.extend(imported)
                 st.session_state.pb_index=len(st.session_state.pb_hands)-len(imported)
+                st.session_state['pb_hand_select_v22']=st.session_state.pb_index
                 st.session_state.pb_cursor=0
                 st.session_state.pb_answer=None
                 st.success(f'Imported {len(imported)} hands into this session.')
                 st.rerun()
             except (ValueError,UnicodeDecodeError,zipfile.BadZipFile) as exc: st.error(str(exc))
     hands=st.session_state.pb_hands
+    if 'pb_hand_select_v22' not in st.session_state:
+        st.session_state['pb_hand_select_v22']=min(st.session_state.pb_index,len(hands)-1)
     idx=st.selectbox('Choose historical hand',range(len(hands)),index=min(st.session_state.pb_index,len(hands)-1),format_func=lambda i:f'{hands[i]["_name"]} — hand {hands[i].get("hand","?")}',key='pb_hand_select_v22')
     if idx!=st.session_state.pb_index:
         st.session_state.pb_index=idx;st.session_state.pb_cursor=0;st.session_state.pb_start_cursor=0;st.session_state.pb_answer=None
@@ -335,6 +340,7 @@ def render_pluribus_trainer(db=None):
         with c2:
             if st.button('Next hand',key='pb_next_hand_completed',disabled=idx+1>=len(hands)):
                 st.session_state.pb_index=idx+1
+                st.session_state['pb_hand_select_v22']=idx+1
                 st.session_state.pb_cursor=0
                 st.session_state.pb_answer=None
                 st.rerun()
