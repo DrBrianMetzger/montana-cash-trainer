@@ -12,6 +12,7 @@ import zipfile
 import streamlit as st
 from pluribus_table import render_pluribus_table, infer_positions
 from pluribus_action_context import render_recap, reconstruct
+from pluribus_coaching import legal_decision, render_coaching
 from pluribus_library import load_index, filter_rows, choose_row, fetch_hand
 from pluribus_adaptive import choose_adaptive, weakest_categories
 
@@ -75,18 +76,6 @@ def player_action(a):
     if len(p)<2 or not p[0].startswith('p') or not p[0][1:].isdigit(): return None
     return int(p[0][1:])-1,p[1],p[2] if len(p)>2 else None
 
-def is_betting_decision(action, seat=None):
-    """Only PHH fold, check/call and bet/raise actions are trainable.
-
-    PHH also records showdown/muck and other player events; those are not
-    decisions and must never appear as predictions or in the scorecard.
-    """
-    parsed = player_action(action)
-    return (parsed is not None
-            and (seat is None or parsed[0] == seat)
-            and parsed[1] in ('f', 'cc', 'cbr'))
-
-
 def readable(a,bb):
     p=player_action(a)
     if p is None:return a
@@ -147,7 +136,7 @@ def reasoning(h, at, actual, seat, bb):
     return f"**Possible strategic rationale (not Pluribus internal reasoning):** {context} {caveat} One observed action does not establish its strategy frequency or prove alternatives wrong."
 
 def render_pluribus_trainer(db=None):
-    st.header('♠ Pluribus Decision Lab · v2.8')
+    st.header('♠ Pluribus Decision Lab · v2.9')
     st.caption('Predict recorded actions, review betting history, and measure agreement. This is not a GTO or EV solver.')
     if 'pb_hands' not in st.session_state:
         st.session_state.pb_hands=[parse_hand(SAMPLE,'Bundled example 1'),parse_hand(SAMPLE2,'Bundled example 2')]
@@ -240,7 +229,7 @@ def render_pluribus_trainer(db=None):
                         hands.append(hand);lib_idx=len(hands)-1
                     else: hands[lib_idx]=hand
                     seat=hand['players'].index('Pluribus')
-                    decisions=[i for i,a in enumerate(hand['actions']) if is_betting_decision(a, seat)]
+                    decisions=[i for i,a in enumerate(hand['actions']) if legal_decision(a) and (pa:=player_action(a)) is not None and pa[0]==seat]
                     if selected['action_index'] not in decisions:
                         raise ValueError('Indexed decision not found in source hand')
                     st.session_state.pb_index=lib_idx
@@ -302,7 +291,7 @@ def render_pluribus_trainer(db=None):
         return
     seat=seats[0]
     bb=max([float(x) for x in h['blinds_or_straddles'] if float(x)>0] or [100])
-    decisions=[(i,a) for i,a in enumerate(h['actions']) if is_betting_decision(a, seat)]
+    decisions=[(i,a) for i,a in enumerate(h['actions']) if legal_decision(a) and (p:=player_action(a)) is not None and p[0]==seat]
     if not decisions: st.info('No Pluribus decisions in this hand.');return
     # The cursor may equal len(decisions): the hand is complete.
     cursor=min(st.session_state.pb_cursor,len(decisions))
@@ -347,6 +336,12 @@ def render_pluribus_trainer(db=None):
             for i,(action_idx,recorded) in enumerate(decisions[st.session_state.get("pb_start_cursor",0):],1):
                 st.markdown(f'**Decision {i}** · {street_at(h["actions"],action_idx)}')
                 st.write(reasoning(h,action_idx,recorded,seat,bb))
+                if st.button(f'♠ Open coaching · Decision {i}',key=f'pb_coach_open_{idx}_{action_idx}'):
+                    st.session_state.pb_coach_open = action_idx
+                if st.session_state.get('pb_coach_open') == action_idx:
+                    result=st.session_state.pb_results.get(f'{hand_prefix}{action_idx}',{})
+                    meta=catalog_for_hand.get(action_idx,{})
+                    render_coaching(h,seat,action_idx,bb,result.get('guess'),action_class(recorded),meta.get('position'),key=f'pb_coach_{action_idx}')
         c1,c2=st.columns(2)
         with c1:
             if st.button('Replay this hand',key='pb_replay_completed'):
@@ -391,6 +386,7 @@ def render_pluribus_trainer(db=None):
             st.session_state.pb_results[key]={
                 'guess':answer,'actual':action_class(actual),'street':street,
                 'hand':h['_name'],'confidence':confidence,'hand_key':key,
+                'action_index':at,'path':h.get('_name','').removeprefix('Pluribus '),
                 'position':meta.get('position',''),'spot':meta.get('spot',''),
                 'opponent_position':meta.get('opponent_position','')
             }
@@ -403,7 +399,8 @@ def render_pluribus_trainer(db=None):
                     db.save_prediction(session_id,key,answer,action_class(actual),street,
                                        {'hand':h['_name'],'confidence':confidence,'source':'PHH historical action',
                                         'position':meta.get('position',''),'spot':meta.get('spot',''),
-                                        'opponent_position':meta.get('opponent_position','')})
+                                        'opponent_position':meta.get('opponent_position',''),
+                                        'action_index':at,'path':h.get('_name','').removeprefix('Pluribus ')})
                     st.session_state.setdefault('pb_saved_keys',set()).add(key)
                 except (AttributeError,ValueError,TypeError) as exc:
                     st.warning(f'Prediction recorded in this session, but database save failed: {exc}')
@@ -416,7 +413,7 @@ def render_pluribus_trainer(db=None):
         st.write(f'Starting stack: {float(h["starting_stacks"][seat])/bb:g} BB · Players at start: {len(players)}')
         detailed=reconstruct(h,at,bb)['records']
         st.code('\n'.join(f'{street}: {event["player"]} {event["label"]}' for street,events in detailed.items() for event in events) or 'No player actions yet',language=None)
-        replay=[a for a in h['actions'][:at] if is_betting_decision(a) or a.startswith('d db ')]
+        replay=[a for a in h['actions'][:at] if player_action(a) is not None or a.startswith('d db ')]
         if replay:
             step=st.slider('Replay earlier actions',0,len(replay),len(replay),key=f'pb_replay_{idx}_{cursor}')
             if step:

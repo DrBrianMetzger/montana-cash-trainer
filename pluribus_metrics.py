@@ -19,6 +19,7 @@ def summarize(records):
     for row in records:
         key = row.get('hand_key') or row.get('key')
         if key is not None: unique[key] = row
+        else: unique[f'legacy:{len(unique)}'] = row
     rows = list(unique.values())
     def stats(items):
         n=len(items); hits=sum(x.get('guess')==x.get('actual') for x in items)
@@ -42,6 +43,8 @@ def confusion_matrix(records):
     return counts
 
 def mistake_insight(records):
+    if len(records) < 20:
+        return f'Only {len(records)} predictions recorded; no directional leak conclusion yet (minimum 20). Review individual decisions.'
     wrong=[r for r in records if r.get('guess')!=r.get('actual')]
     if not wrong: return 'No mismatches recorded yet.'
     aggressive=sum(r.get('guess')=='Bet / raise' and r.get('actual')!='Bet / raise' for r in wrong)
