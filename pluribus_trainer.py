@@ -11,6 +11,7 @@ import tomllib
 import zipfile
 import streamlit as st
 from pluribus_table import render_pluribus_table
+from pluribus_library import load_index, filter_rows, choose_row, fetch_hand
 
 SAMPLE = '''variant = 'NT'
 ante_trimming_status = true
@@ -132,7 +133,7 @@ def reasoning(h, at, actual, seat, bb):
     return f"**Possible strategic rationale (not Pluribus internal reasoning):** {context} {caveat} One observed action does not establish its strategy frequency or prove alternatives wrong."
 
 def render_pluribus_trainer(db=None):
-    st.header('♠ Pluribus Decision Lab · v2.3')
+    st.header('♠ Pluribus Decision Lab · v2.6')
     st.caption('Predict recorded actions, review betting history, and measure agreement. This is not a GTO or EV solver.')
     if 'pb_hands' not in st.session_state:
         st.session_state.pb_hands=[parse_hand(SAMPLE,'Bundled example 1'),parse_hand(SAMPLE2,'Bundled example 2')]
@@ -141,6 +142,72 @@ def render_pluribus_trainer(db=None):
     if 'pb_cursor' not in st.session_state: st.session_state.pb_cursor=0
     if 'pb_answer' not in st.session_state: st.session_state.pb_answer=None
     if 'pb_confidence' not in st.session_state: st.session_state.pb_confidence=3
+    # GitHub index contains metadata only; fetch a single selected PHH hand.
+    if 'pb_seen' not in st.session_state: st.session_state.pb_seen=[]
+    if 'pb_start_cursor' not in st.session_state: st.session_state.pb_start_cursor=0
+    st.markdown('### Pluribus Library')
+    try:
+        catalog=load_index()
+    except (OSError,ValueError,EOFError,json.JSONDecodeError):
+        catalog=[]
+    if catalog:
+        st.caption(f'{len({r["path"] for r in catalog}):,} indexed hands · {len(catalog):,} decisions · fetched on demand')
+        mode=st.radio('Training mode',['Random','Targeted','Adaptive'],horizontal=True,key='pb_mode_v26')
+        col1,col2=st.columns(2)
+        with col1:
+            position=st.selectbox('Pluribus position',['Any','UTG','HJ','CO','BTN','SB','BB'],key='pb_position_v26')
+            street_filter=st.selectbox('Street',['Any','Preflop','Flop','Turn','River'],key='pb_street_v26')
+        with col2:
+            spot=st.selectbox('Situation',['Any','Unopened pot','Facing an open','Facing blind raise','Facing a 3-bet','Facing a 4-bet+','No bet yet','Facing a bet'],key='pb_spot_v26')
+            opponent=st.selectbox('Last aggressor position',['Any','UTG','HJ','CO','BTN','SB','BB'],key='pb_opponent_v26')
+        multiway=st.selectbox('Players in hand',['Any','Heads-up','Multiway'],key='pb_multiway_v26')
+        # Random uses the full index by default, with optional position/spot filters.
+        eligible=filter_rows(catalog,position,street_filter,spot,opponent,multiway)
+        if mode=='Adaptive':
+            # Weighted sampling toward streets where prediction accuracy is lower.
+            results=list(st.session_state.pb_results.values())
+            if results:
+                stats={k:[0,0] for k in ('Preflop','Flop','Turn','River')}
+                for r in results:
+                    k=r.get('street')
+                    if k in stats:
+                        stats[k][0]+=1
+                        stats[k][1]+=int(r.get('guess')==r.get('actual'))
+                # Rotate between weak streets; avoids claiming an actual mastery model.
+                street_rank=sorted(stats,key=lambda k:(stats[k][1]+1)/(stats[k][0]+2))
+                weak=[r for r in eligible if r['street']==street_rank[0]]
+                if weak: eligible=weak
+            st.caption('Adaptive sampling prioritizes your weakest observed street; this is not solver mastery.')
+        st.caption(f'{len(eligible):,} matching decision spots')
+        if st.button('Deal random matching spot',type='primary',disabled=not eligible,key='pb_deal_library'):
+            selected=choose_row(eligible,set(st.session_state.pb_seen))
+            if selected:
+                try:
+                    hand=fetch_hand(selected['path'])
+                    # Replace the one-hand library slot; do not hold thousands of hands in memory.
+                    hands=st.session_state.pb_hands
+                    lib_idx=next((i for i,h in enumerate(hands) if h.get('_library_slot')),None)
+                    hand['_library_slot']=True
+                    if lib_idx is None:
+                        hands.append(hand);lib_idx=len(hands)-1
+                    else: hands[lib_idx]=hand
+                    seat=hand['players'].index('Pluribus')
+                    decisions=[i for i,a in enumerate(hand['actions']) if (pa:=player_action(a)) is not None and pa[0]==seat]
+                    if selected['action_index'] not in decisions:
+                        raise ValueError('Indexed decision not found in source hand')
+                    st.session_state.pb_index=lib_idx
+                    st.session_state.pb_cursor=decisions.index(selected['action_index'])
+                    st.session_state.pb_start_cursor=st.session_state.pb_cursor
+                    st.session_state.pb_seen.append(selected['id'])
+                    st.session_state.pb_answer=None
+                    st.rerun()
+                except (ValueError,KeyError,urllib.error.URLError,TimeoutError) as exc:
+                    st.error(f'Unable to retrieve hand from GitHub: {exc}')
+        if st.button('Reset recent-hand avoidance',key='pb_reset_seen'):
+            st.session_state.pb_seen=[]
+            st.rerun()
+    else:
+        st.warning('Library index not installed yet. Run the included GitHub Actions workflow once to build it; bundled examples and manual import remain available.')
     with st.expander('Load more historical hands from GitHub',expanded=False):
         st.write('The app fetches only the selected hand. No bulk download or GitHub account is required.')
         path=st.text_input('Dataset path',value='97/32.phh',help='Relative to data/pluribus, e.g. 97/19.phh')
@@ -171,7 +238,7 @@ def render_pluribus_trainer(db=None):
     hands=st.session_state.pb_hands
     idx=st.selectbox('Choose historical hand',range(len(hands)),index=min(st.session_state.pb_index,len(hands)-1),format_func=lambda i:f'{hands[i]["_name"]} — hand {hands[i].get("hand","?")}',key='pb_hand_select_v22')
     if idx!=st.session_state.pb_index:
-        st.session_state.pb_index=idx;st.session_state.pb_cursor=0;st.session_state.pb_answer=None
+        st.session_state.pb_index=idx;st.session_state.pb_cursor=0;st.session_state.pb_start_cursor=0;st.session_state.pb_answer=None
     h=hands[idx]; players=h['players']
     seats=[i for i,name in enumerate(players) if name=='Pluribus']
     if not seats:
@@ -187,7 +254,7 @@ def render_pluribus_trainer(db=None):
     if cursor == len(decisions):
         from pluribus_metrics import summarize, mistake_insight
         completed=[]
-        for action_idx,_ in decisions:
+        for action_idx,_ in decisions[st.session_state.get("pb_start_cursor",0):]:
             k=f'{hand_prefix}{action_idx}'
             if k in st.session_state.pb_results:
                 completed.append(st.session_state.pb_results[k])
@@ -200,7 +267,7 @@ def render_pluribus_trainer(db=None):
         c.metric('Agreement',f'{overall["accuracy"]}%' if overall['accuracy'] is not None else '—')
         st.caption('Agreement with recorded actions, not GTO optimality or EV.')
         st.markdown('**Decision review**')
-        for i,(action_idx,recorded) in enumerate(decisions,1):
+        for i,(action_idx,recorded) in enumerate(decisions[st.session_state.get("pb_start_cursor",0):],1):
             k=f'{hand_prefix}{action_idx}'
             r=st.session_state.pb_results.get(k)
             if r is None: continue
@@ -220,7 +287,7 @@ def render_pluribus_trainer(db=None):
                 f'</div>',unsafe_allow_html=True)
         st.info(mistake_insight(completed))
         with st.expander('Review strategic context',expanded=False):
-            for i,(action_idx,recorded) in enumerate(decisions,1):
+            for i,(action_idx,recorded) in enumerate(decisions[st.session_state.get("pb_start_cursor",0):],1):
                 st.markdown(f'**Decision {i}** · {street_at(h["actions"],action_idx)}')
                 st.write(reasoning(h,action_idx,recorded,seat,bb))
         c1,c2=st.columns(2)
