@@ -1,5 +1,6 @@
 """Montana Cash Game Trainer 1.1 — unified application."""
 import json
+from pathlib import Path
 import streamlit as st
 from training_db import TrainingDB, uid, now
 from personas import DEFAULTS, default_profile, validate_profile, POSITIONS, RANGE_TYPES
@@ -14,6 +15,108 @@ from solver_explorer import render_solver_explorer
 from pluribus_trainer import render_pluribus_trainer
 from pluribus_dashboard import render_pluribus_dashboard
 from gto_library import render_gto_library, KEY as GTO_KEY
+
+@st.cache_data
+def load_high_stakes_seed(path):
+    with path.open(encoding='utf-8') as source:
+        return {hand['id']: hand for line in source if line.strip() if (hand := json.loads(line))}
+
+
+def format_high_stakes_action(action):
+    if 'player' not in action:
+        count = action['count']
+        return '1 player folds' if count == 1 else f'{count} players fold'
+    verbs = {'fold': 'folds', 'check': 'checks', 'call': 'calls', 'bet': 'bets', 'raise': 'raises to'}
+    label = f"{action['player']} {verbs[action['action']]}"
+    if 'amount_bb' in action:
+        label += f" {action['amount_bb']:.4f}".rstrip('0').rstrip('.') + ' BB'
+    return label + (' (all-in)' if action.get('all_in') else '')
+
+
+def render_high_stakes_room():
+    from high_stakes.trainer import decisions, reveal
+
+    st.header('High Stakes Decision Lab')
+    seed = Path(__file__).resolve().parent / 'high_stakes' / 'seed' / 'hands.jsonl'
+    try:
+        hands = load_high_stakes_seed(seed)
+    except (OSError, ValueError, KeyError) as exc:
+        st.error(f'Could not load the High Stakes hand histories. {exc}')
+        return
+    players = sorted({name for hand in hands.values() for name in hand['drill_players']})
+    if not players:
+        st.info('No High Stakes hands are available.')
+        return
+
+    player_col, street_col, depth_col, size_col = st.columns(4)
+    player = player_col.selectbox('Player', players, index=players.index('PR0DIGY') if 'PR0DIGY' in players else 0,
+                                 key='hs_player')
+    street = street_col.selectbox('Street', ['Any', 'Preflop', 'Flop', 'Turn', 'River'], key='hs_street')
+    depth = depth_col.selectbox('Minimum effective stack', [0, 150, 200],
+                                format_func=lambda bb: f'{bb}+ BB' if bb else 'Any', key='hs_depth')
+    sizes = sorted({len(hand['seats']) for hand in hands.values()})
+    size = size_col.selectbox('Players dealt in', [None, *sizes],
+                              format_func=lambda count: str(count) if count else 'Any', key='hs_size')
+    require_cards = st.checkbox('Only show spots with known hole cards', value=True, key='hs_known')
+    spots = list(decisions(hands, player, depth, None if street == 'Any' else street.lower(), size, require_cards))
+    if not spots:
+        st.info('No decisions match these filters.')
+        return
+
+    filters = (player, street, depth, size, require_cards)
+    state = st.session_state.get('hs_drill')
+    if state is None or state['filters'] != filters:
+        state = {'filters': filters, 'index': 0, 'guess': None}
+        st.session_state['hs_drill'] = state
+
+    previous, counter, following = st.columns([1, 2, 1])
+    if previous.button('Previous', disabled=state['index'] == 0, key='hs_previous'):
+        state.update(index=state['index'] - 1, guess=None)
+    if following.button('Next', disabled=state['index'] == len(spots) - 1, key='hs_next'):
+        state.update(index=state['index'] + 1, guess=None)
+    counter.caption(f"Decision {state['index'] + 1} of {len(spots)}")
+    spot = spots[state['index']]
+
+    def cards_text(cards):
+        suits = {'s': '♠', 'h': '♥', 'd': '♦', 'c': '♣'}
+        return '  '.join(card[:-1].replace('T', '10') + suits[card[-1]] for card in cards)
+
+    cards_col, board_col, pot_col = st.columns(3)
+    cards_col.metric('Hole cards', cards_text(spot['hole_cards']) if spot['hole_cards'] else 'Unknown')
+    board_col.metric('Board', cards_text(spot['board']) or 'Preflop')
+    current = spot['history'][-1]
+    pot_col.metric('Pot at start of street', f"{current['starting_pot_bb']:g} BB")
+    st.caption(f"Postflop effective stack against deepest recorded opponent · {spot['effective_bb']:g} BB"
+               if spot['effective_bb'] else 'Postflop effective stack unavailable for this spot.')
+    st.table([{'Position': seat['position'], 'Player': seat['player'], 'Starting stack (BB)': seat['stack_bb']}
+              for seat in spot['seats']])
+    for entry in spot['history']:
+        st.markdown(f"**{entry['street'].title()}**")
+        if entry['actions']:
+            st.text('\n'.join(map(format_high_stakes_action, entry['actions'])))
+        else:
+            st.caption('No prior action on this street.')
+
+    if state['guess'] is None:
+        with st.form('hs_prediction'):
+            guess = st.radio(f"What did {player} do?", ['Fold', 'Check', 'Call', 'Bet', 'Raise'],
+                             horizontal=True, index=None)
+            if st.form_submit_button('Reveal action', type='primary'):
+                if guess is None:
+                    st.warning('Choose an action first.')
+                else:
+                    state['guess'] = guess.lower()
+                    st.rerun()
+    else:
+        answer = reveal(hands, spot['decision_id'])
+        recorded = format_high_stakes_action(answer['action'])
+        if state['guess'] == answer['action']['action']:
+            st.success(f'Correct. {recorded}.')
+        else:
+            st.info(f"You chose {state['guess']}. {recorded}.")
+        for url in answer['source_urls']:
+            st.markdown(f'[Two Plus Two hand history]({url})')
+
 
 st.set_page_config(page_title='Montana Cash Game Trainer',page_icon='♠',layout='wide')
 db=TrainingDB()
@@ -33,7 +136,7 @@ if not st.session_state.get('pb_db_loaded'):
 
 st.title('♠ Montana Cash Game Trainer')
 st.caption('Version 1.8 · adaptive drills, Helena course, visual table, Pluribus and solver explorer')
-sections=['Mastery & Hand Histories','Montana Practice Table','Cash Game Lessons','Helena Cash Course','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','GTO+ Strategy Library','Opponent Lab — coming next','Leak Finder — coming next','Study Academy — coming later']
+sections=['Mastery & Hand Histories','Montana Practice Table','Cash Game Lessons','Helena Cash Course','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','High Stakes Decision Lab','GTO+ Strategy Library','Opponent Lab — coming next','Leak Finder — coming next','Study Academy — coming later']
 with st.sidebar:
     st.header('Training rooms')
     page=st.radio('Navigate',sections,key='navigation')
@@ -102,6 +205,8 @@ elif page=='Pluribus Decision Lab':
         db.save_prediction(st.session_state.pb_session,key,r['guess'],r['actual'],r['street'],{'hand':r.get('hand')})
 elif page=='Pluribus Dashboard':
     render_pluribus_dashboard(db)
+elif page=='High Stakes Decision Lab':
+    render_high_stakes_room()
 elif page=='GTO+ Strategy Library':
     mode=st.radio('GTO+ Training Tools',['Screenshot Library','Solver Explorer'],horizontal=True,key='gto_tool_mode')
     if mode=='Screenshot Library':
