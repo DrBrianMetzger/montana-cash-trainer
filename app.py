@@ -50,7 +50,7 @@ if not st.session_state.get('pb_db_loaded'):
 
 st.title('♠ Montana Cash Game Trainer')
 st.caption('Version 1.8 · adaptive drills, Helena course, visual table, Pluribus and solver explorer')
-sections=['Mastery & Hand Histories','Montana Practice Table','MCT Poker Simulation Lab','Cash Game Lessons','Helena Cash Lab','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','High Stakes Decision Lab','GTO+ Strategy Library','Opponent Lab — coming next','LeakExploitFinder 1.0','Study Academy — coming later']
+sections=['Mastery & Hand Histories','Montana Practice Table','MCT Poker Simulation Lab','Cash Game Lessons','Helena Cash Lab','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','High Stakes Decision Lab','GTO+ Strategy Library','Opponent Lab — coming next','LeakExploitFinder 1.1','Study Academy — coming later']
 with st.sidebar:
     st.header('Training rooms')
     page=st.radio('Navigate',sections,key='navigation')
@@ -178,7 +178,7 @@ elif page=='Opponent Lab — coming next':
                 st.success('Profile saved in SQLite. Export a backup to preserve it across redeployments.')
             except (ValueError,TypeError,KeyError) as exc: st.error(str(exc))
     st.info('The 13×13 range grid and calibrated opponent behavior remain future work. The playable table uses explicit heuristic actions.')
-elif page=='LeakExploitFinder 1.0':
+elif page=='LeakExploitFinder 1.1':
     render_leak_exploit_finder(db)
 else:
     st.header('Study Academy · coming later')
