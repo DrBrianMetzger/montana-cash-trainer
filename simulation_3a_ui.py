@@ -2,6 +2,7 @@
 import json
 import streamlit as st
 from simulation_3a_engine import Game, CAP
+from helena_bots import PROFILES
 
 DEFAULT_STACKS=[200,200,80,100,120,200,150,60]
 
@@ -28,14 +29,21 @@ def render_simulation_3a():
     if st.session_state[key] is None:
         st.write('**Helena mixed-stack preset** · eight seats, $1/$2, $800 gross pot cap.')
         st.caption('Edit buy-ins before starting. Zero removes a seat from play; use at least four positive stacks.')
-        stacks=[];cols=st.columns(4)
+        stacks=[]; chosen=['hero'];cols=st.columns(4)
+        defaults=['trevor','iggy','steve','jen17','alex','passive','short']
+        choices=list(PROFILES.keys())
         for i,amount in enumerate(DEFAULT_STACKS):
             with cols[i%4]:
-                stacks.append(st.number_input('YOU' if i==0 else f'Player {i+1}',min_value=0,max_value=5000,value=amount,step=10,key=f'm3a_stack_{i}'))
+                if i:
+                    default_key=defaults[i-1] if i-1<len(defaults) else choices[0]
+                    selected=st.selectbox(f'Seat {i+1} opponent',choices,index=choices.index(default_key),format_func=lambda k: PROFILES[k].display_name,key=f'm3a_profile_{i}')
+                    chosen.append(selected)
+                stacks.append(st.number_input('YOU' if i==0 else f'Buy-in: {PROFILES[chosen[i]].display_name}',min_value=0,max_value=5000,value=amount,step=10,key=f'm3a_stack_{i}'))
         if st.button('Start Helena session',type='primary',key='m3a_start'):
             if sum(x>0 for x in stacks)<4:st.error('At least four funded seats are required.')
+            elif len(set(chosen[1:])) != len(chosen[1:]): st.error('Select a different opponent for each seat.')
             else:
-                st.session_state[key]=Game(stacks=stacks)
+                st.session_state[key]=Game(stacks=stacks,profiles=chosen)
                 st.rerun()
         return
     g=st.session_state[key]

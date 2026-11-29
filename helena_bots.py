@@ -126,6 +126,30 @@ PROFILES = {
     'short': BotProfile('short','Short-Stack Recreational',10,0.15,0.15,0.0,0.06,
         ('Observed Helena short stacks around $40–$80',),
         ('Shove range is configurable and not measured',)),
+    'david': BotProfile('david','David Dobbins',12,-0.35,-0.30,0.10,0.025,
+        ('Tight-passive baseline','Observed short-stack shove with top pair and nut flush draw'),
+        ('Shove frequency and preflop range unmeasured',)),
+    'sara': BotProfile('sara','Sara Dobbins',12,-0.35,-0.55,0.30,0.015,
+        ('Observed AKs limp','Observed turn check with top two pair','Reported river check after missed draw'),
+        ('Premium limp frequency and draw-call thresholds assumed',)),
+    'diana': BotProfile('diana','Diana McDonald',15,0.20,-0.20,0.65,0.035,
+        ('Observed QQ open','Reported AJs preference and $15 opens','Reported limping and flat-calling three-bets'),
+        ('Sticky-call frequencies and draw behavior assumed; good-luck remark is not a measured strategy',)),
+    'russell': BotProfile('russell','Russell',12,0.05,0.20,0.0,0.07,
+        ('Observed $12 open with 77','Reported occasional bluffs and large bets with big hands'),
+        ('Bluff and value sizing frequencies assumed',)),
+    'noa': BotProfile('noa','Noa',12,0.05,0.45,-0.05,0.15,
+        ('Observed KQo open','Reported non-limper, deliberate sizing, bets draws and value'),
+        ('GTO-aware approximation, not a solver or measured equilibrium strategy',)),
+    'thomas': BotProfile('thomas','Thomas',12,0.25,0.15,0.05,0.06,
+        ('Observed SB completion with K7 suited and pot-sized lead on king-high flop'),
+        ('Frequency of weak top-pair leads unmeasured',)),
+    'kurt': BotProfile('kurt','Kurt',12,-0.05,-0.25,0.25,0.04,
+        ('Observed flat-call with AK versus $12 open'),('Premium flat frequency unmeasured',)),
+    'shawn': BotProfile('shawn','Shawn',12,-0.15,0.35,0.05,0.035,
+        ('Observed TT raise, AA three-bet, and flop shove'),('Flop shove context and frequency unmeasured',)),
+    'aggressive': BotProfile('aggressive','Aggressive Helena Regular',15,0.15,0.35,0,0.12,
+        (),('Generic simulation-only baseline',)),
     'regular': BotProfile('regular','Live Regular',12,-0.1,0.1,-0.05,0.08,
         (),('Generic baseline; not a measured Helena opponent',)),
 }
@@ -182,6 +206,17 @@ def decide(profile: BotProfile, ctx: DecisionContext, rng: random.Random | None 
     if len(set(ctx.hole + ctx.board)) != len(ctx.hole + ctx.board): raise ValueError('Duplicate cards')
     for c in ctx.hole + ctx.board: parse_card(c)
     if not ctx.board:
+        ranks = sorted((parse_card(c)[0] for c in ctx.hole), reverse=True)
+        suited = parse_card(ctx.hole[0])[1] == parse_card(ctx.hole[1])[1]
+        # Sara's observed premium limp and Kurt's premium flat: occasional, not mandatory.
+        if profile.key == 'sara' and ranks == [14, 13] and suited and ctx.to_call <= 2 and rng.random() < 0.70:
+            return _choose(ctx, 'call' if ctx.to_call else 'check', None,
+                           'AKs limp/call (observed action; frequency provisional)', 'PF_SARA_AKS_LIMP')
+        if profile.key == 'kurt' and ranks == [14, 13] and 2 < ctx.to_call <= 20 and rng.random() < 0.70:
+            return _choose(ctx, 'call', None, 'AK flat-call (observed action; frequency provisional)', 'PF_KURT_AK_FLAT')
+        # Diana can flat three-bets with strong and playable hands, provided stacks support it.
+        if profile.key == 'diana' and ctx.to_call >= 12 and ctx.to_call <= min(40, ctx.effective_stack * 0.16) and preflop_tier(list(ctx.hole)) <= 2 and rng.random() < 0.70:
+            return _choose(ctx, 'call', None, 'Sticky flat versus large raise / possible three-bet (provisional)', 'PF_DIANA_STICKY_FLAT')
         tier = preflop_tier(list(ctx.hole))
         late = ctx.position.upper() in ('CO','BTN','SB')
         price = ctx.to_call / max(ctx.pot + ctx.to_call,1)
@@ -212,6 +247,22 @@ def decide(profile: BotProfile, ctx: DecisionContext, rng: random.Random | None 
         return _choose(ctx,'fold',None,'Preflop price/range/stack filter','PF_FOLD')
     features = hand_features(list(ctx.hole),list(ctx.board))
     cat = features['category']
+    # Special observed postflop actions are conditional, not deterministic.
+    if profile.key == 'david' and ctx.stack < 100 and features['top_pair'] and features['flush_draw'] and ctx.to_call <= ctx.stack and rng.random() < 0.60:
+        if 'raise' in ctx.legal_actions or 'bet' in ctx.legal_actions:
+            action = 'raise' if 'raise' in ctx.legal_actions else 'bet'
+            return _choose(ctx, action, ctx.current_street_bet + ctx.stack,
+                           'Short-stack top pair + flush draw shove (observed pattern, assumed frequency)', 'POST_DAVID_COMBO_SHOVE')
+    if profile.key == 'sara' and len(ctx.board) == 4 and cat >= 2 and ctx.to_call == 0 and rng.random() < 0.60:
+        return _choose(ctx, 'check', None, 'Strong-hand turn check (observed pattern, assumed frequency)', 'POST_SARA_TURN_CHECK')
+    if profile.key == 'noa' and features['strong_draw'] and len(ctx.board) < 5 and ctx.to_call == 0 and rng.random() < 0.65:
+        action = 'bet' if 'bet' in ctx.legal_actions else 'raise'
+        return _choose(ctx, action, ctx.current_street_bet + min(ctx.pot * 0.65, max(0, ctx.pot_cap - ctx.pot)),
+                       'Draw semi-bluff (GTO-aware heuristic; not solver output)', 'POST_NOA_SEMIBLUFF')
+    if profile.key == 'thomas' and features['top_pair'] and ctx.to_call == 0 and rng.random() < 0.55:
+        action = 'bet' if 'bet' in ctx.legal_actions else 'raise'
+        return _choose(ctx, action, ctx.current_street_bet + min(ctx.pot, max(0,ctx.pot_cap-ctx.pot)),
+                       'Top-pair pot-sized lead (observed example, frequency assumed)', 'POST_THOMAS_TOP_PAIR_LEAD')
     pressure = ctx.to_call/max(ctx.pot+ctx.to_call,1)
     effective_pot = min(ctx.pot,ctx.pot_cap)
     remaining_cap = max(0,ctx.pot_cap-effective_pot)

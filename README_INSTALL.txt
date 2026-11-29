@@ -1,28 +1,13 @@
-MCT Helena Bot Rules H01/H02/H03 — Update
+MCT 3C.3 — Expanded Helena Player Pool
 
-This ZIP contains replacement files for the existing MCT 3A simulation engine.
-
-INSTALL (GitHub browser):
 1. Extract this ZIP.
-2. In the root of your Montana Cash Game Trainer repository, upload:
-   - helena_rules.py (replace existing)
-   - simulation_3a_engine.py (replace existing)
-3. Commit. Streamlit will redeploy.
-4. The tests are optional and can also be uploaded:
-   - test_helena_rules.py
-   - test_helena_h03.py
-Do not upload README_INSTALL.txt unless desired.
+2. In GitHub open your montana-cash-trainer repository.
+3. Upload helena_bots.py, simulation_3a_engine.py, and simulation_3a_ui.py to the ROOT of the repository. Choose to replace the existing versions.
+4. Commit changes; wait for Streamlit deployment.
+5. In MCT Simulation Lab click End session / change lineup, choose seven distinct opponents, adjust their starting stacks, then start the session.
 
-ASSUMED BOT BEHAVIOR (NOT MEASURED HELENA POPULATION DATA):
-H01: Call with top pair and 8-J kicker 75% of the time facing river bets <=75% pot.
-H02: Call with a nut flush draw on flop/turn 75% of the time when facing a bet.
-H03: If a nut flush draw held on the turn misses on the river AND the bot
-     has only high card, check 90% when checked to, fold 90% when facing a bet.
-     Remaining 10%: attempt a small bluff if checked to (when legally possible),
-     or call when facing a bet. All H03 decisions are logged in bot_rule_events.
+New profiles: David Dobbins, Sara Dobbins, Diana McDonald, Russell, Noa, Thomas, Kurt, Shawn. Existing profiles retained.
 
-Important: The existing fallback bot strategy remains simplistic. These rules
-currently apply to all nonhero bots, not just a specific Helena profile.
-No Supabase persistence or empirical calibration is added by this update.
+No Supabase changes; no changes to app.py or green-table renderer.
 
-Tests: python -m pytest -q test_helena_rules.py test_helena_h03.py
+IMPORTANT: opponent frequency weights are assumptions, NOT measured frequencies. Noa is a heuristic GTO-aware approximation, NOT a solver. Scenario frequency control and full engine regression testing remain future work. Trevor session tracking currently requires Trevor in seat 2; leave Trevor in seat 2 if you want the session summary/rebuy feature.

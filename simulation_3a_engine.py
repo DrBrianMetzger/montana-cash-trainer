@@ -48,11 +48,15 @@ class Player:
     dealt:bool=False
 
 class Game:
-    def __init__(self,stacks=None,seed=None):
+    def __init__(self,stacks=None,seed=None,profiles=None):
         stacks=stacks or [200,200,80,100,120,200,150,60]
         if not 4<=len(stacks)<=9:raise ValueError('4–9 players')
         self.rng=random.Random(seed)
-        profiles=['hero','trevor','iggy','steve','jen17','alex','passive','short','aggressive']
+        profiles = profiles or ['hero','trevor','iggy','steve','jen17','alex','passive','short','aggressive'][:len(stacks)]
+        if len(profiles) != len(stacks) or profiles[0] != 'hero' or any(k not in PROFILES for k in profiles[1:]):
+            raise ValueError('Invalid profile lineup')
+        if len(set(profiles[1:])) != len(profiles[1:]):
+            raise ValueError('Duplicate opponents in lineup')
         self.players=[Player('YOU' if i==0 else PROFILES[profiles[i]].display_name,int(v),profiles[i]) for i,v in enumerate(stacks)]
         self.button=-1;self.hand_no=0;self.completed=[];self.log=[];self.rake=0
         self.helena_assumptions=DEFAULT_ASSUMPTIONS;self.bot_rule_events=[]
