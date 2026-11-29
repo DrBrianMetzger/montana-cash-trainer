@@ -127,19 +127,7 @@ def last_aggression(hand: dict, decision_idx: int, bb: float) -> dict | None:
             last = {'seat': int(parts[0][1:])-1, 'target_bb': target, 'label': f'{kind} to {target:g} BB'}
     return last
 
-def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, show_positions=True, show_chips=True, positions_override=None) -> None:
-    state = state_at(hand, decision_idx)
-    players = hand['players']
-    count = min(len(players), 6)
-    if count != len(players):
-        st.info('Visual table currently supports up to six seats.')
-        return
-    # PHH seating order is preserved; without button metadata, don't fabricate BTN/CO/LJ.
-    hero_cards = []
-    for action in hand['actions']:
-        if action.startswith(f'd dh p{hero+1} '):
-            hero_cards = split_cards(action.split()[-1])
-            break
+def _render_table_style():
     st.markdown('''<style>
     .pb-felt{position:relative;width:100%;max-width:850px;height:355px;margin:26px auto 22px;border:12px solid #27333a;border-radius:48% / 43%;background:radial-gradient(ellipse,#27815a,#155c40 70%,#0e4737);box-shadow:inset 0 0 0 4px #9cb9a4;color:white;box-sizing:border-box}
     .pb-seat{position:absolute;transform:translate(-50%,-50%);width:116px;text-align:center;background:#182d31f2;border:1px solid #91b1a5;border-radius:10px;padding:7px 4px;font-size:11px;line-height:1.5}
@@ -159,6 +147,21 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     .pb-amount{font-weight:800;font-size:11px;background:#14282c;border:1px solid #ead3a4;border-radius:14px;padding:4px 7px;max-width:112px;white-space:normal;line-height:1.2;text-align:center}
     @media(max-width:650px){.pb-action-strip{top:61%;font-size:10px;padding:4px 7px;max-width:75%}.pb-felt{height:290px;border-width:8px}.pb-seat{width:83px;font-size:9px}.pb-badge{width:34px;height:34px;font-size:10px}.pb-amount{font-size:10px;max-width:85px}.pb-chip{gap:3px}.pb-card{width:25px;height:35px;font-size:15px}.pb-center{font-size:12px}}
     </style>''', unsafe_allow_html=True)
+
+def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, show_positions=True, show_chips=True, positions_override=None) -> None:
+    state = state_at(hand, decision_idx)
+    players = hand['players']
+    count = min(len(players), 6)
+    if count != len(players):
+        st.info('Visual table currently supports up to six seats.')
+        return
+    # PHH seating order is preserved; without button metadata, don't fabricate BTN/CO/LJ.
+    hero_cards = []
+    for action in hand['actions']:
+        if action.startswith(f'd dh p{hero+1} '):
+            hero_cards = split_cards(action.split()[-1])
+            break
+    _render_table_style()
     positions = (positions_override if positions_override is not None else infer_positions(hand)) if show_positions else None
     seats = []
     for i, name in enumerate(players):
@@ -189,3 +192,65 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     last_actions=[f'<b>{html.escape(str(x["player"]))}</b> {html.escape(x["label"])}' for x in current if x['label']!='folds']
     rail='<div class="pb-rail">'+(' <span class="pb-rail-sep">→</span> '.join(last_actions[-3:]) if last_actions else f'No action yet on {context["street"].lower()}')+'</div>'
     st.markdown('<div class="pb-felt">'+''.join(seats)+center+chip+'</div>'+rail,unsafe_allow_html=True)
+
+
+# Full-hand Simulation Lab adapter. Uses the same pb-* CSS and card graphics
+# as the original Pluribus table without reconstructing historical PHH actions.
+COORDS_EIGHT = [(50, 91), (24, 83), (12, 58), (24, 17),
+                (50, 9), (76, 17), (88, 58), (76, 83)]
+
+def render_simulation_game_table(game):
+    """Draw the current live Game state; opponent hole cards remain hidden."""
+    _render_table_style()
+    n = len(game.players)
+    coords = COORDS_EIGHT if n == 8 else [
+        (50 + 39 * __import__('math').sin(2 * __import__('math').pi * i / n),
+         50 + 42 * __import__('math').cos(2 * __import__('math').pi * i / n))
+        for i in range(n)
+    ]
+    active = [i for i, p in enumerate(game.players) if p.dealt]
+    labels = [''] * n
+    if active:
+        # Positions relative to button; preserve the game's actual SB/BB seats.
+        labels[game.button] = 'BTN'
+        labels[game.sb] = 'SB'
+        labels[game.bb] = 'BB'
+        remaining = [i for i in active if i not in (game.button, game.sb, game.bb)]
+        remaining.sort(key=lambda i: (i - game.bb) % n)
+        names = ['UTG', 'UTG+1', 'LJ', 'HJ', 'CO']
+        for i, name in zip(remaining, names[-len(remaining):] if len(remaining) <= 5 else names):
+            labels[i] = name
+    seats = []
+    chips = []
+    for i, p in enumerate(game.players):
+        x, y = coords[i]
+        label = labels[i] or 'OUT'
+        color = POSITION_COLORS.get(label, '#555f8b')
+        badge = f'<span class="pb-badge" style="background:{color}">{html.escape(label)}</span>'
+        if i == 0:
+            hole = ''.join(card_html(c) for c in p.hole)
+        elif p.folded or not p.dealt:
+            hole = '<span style="font-size:10px;opacity:.8">FOLDED</span>'
+        elif game.finished and getattr(game, 'street', '') == 'Showdown':
+            hole = ''.join(card_html(c) for c in p.hole)
+        else:
+            hole = '<span class="pb-back">♠</span><span class="pb-back">♠</span>'
+        cls = 'hero' if i == 0 else ('folded' if p.folded else '')
+        turn = ' ◉' if not game.finished and game.turn == i else ''
+        status = ' · ALL-IN' if p.dealt and p.stack == 0 else ''
+        seats.append(f'<div class="pb-seat {cls}" style="left:{x}%;top:{y}%">'
+                     f'<span class="pb-name">{html.escape(p.name)}{turn}</span>'
+                     f'<div>${p.stack}{status}</div>{badge}<div>{hole}</div></div>')
+        if p.street_paid and not p.folded:
+            cx = x + (50 - x) * .39
+            cy = y + (50 - y) * .39
+            chips.append(f'<div class="pb-chip" style="left:{cx}%;top:{cy}%">'
+                         f'<span class="pb-stack"><i></i><i></i><i></i></span>'
+                         f'<span class="pb-amount">${p.street_paid}</span></div>')
+    board = ''.join(card_html(c) for c in game.board) or '<div>Preflop</div>'
+    center = (f'<div class="pb-center"><div>{board}</div>'
+              f'<div style="margin-top:8px">Gross pot: ${game.pot} / $800</div></div>')
+    last = ' → '.join(html.escape(line) for line in game.log[-3:])
+    rail = f'<div class="pb-rail">{last or "Waiting for action"}</div>'
+    st.markdown('<div class="pb-felt">' + ''.join(seats) + center +
+                ''.join(chips) + '</div>' + rail, unsafe_allow_html=True)

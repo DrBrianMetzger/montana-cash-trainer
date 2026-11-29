@@ -8,30 +8,8 @@ DEFAULT_STACKS=[200,50,80,100,120,200,200,400]
 def _show_table(g):
     st.markdown('### ♠ Helena Cash Table · $1/$2')
     st.caption(f'Hand {g.hand_no} · {g.street} · Button: {g.players[g.button].name} · Gross pot ${g.pot} / ${CAP}')
-    # Reuse the Pluribus green visual styling for six-handed games; 8-handed
-    # table uses a seat grid because the shared renderer is six-seat only.
-    if len(g.players)==6:
-        try:
-            from pluribus_table import render_pluribus_table
-            # Present full current board/action state with no hidden opponent cards.
-            actions=[f'd dh p1 {"".join(g.players[0].hole)}']
-            if g.board:actions.append(f'd db {"".join(g.board[:3])}')
-            if len(g.board)>3:actions.append(f'd db {g.board[3]}')
-            if len(g.board)>4:actions.append(f'd db {g.board[4]}')
-            snapshot={'players':[p.name for p in g.players],
-                      'starting_stacks':[float(p.stack+p.total) /2 for p in g.players],
-                      'blinds_or_straddles':[1.0 if i==g.sb else 2.0 if i==g.bb else 0.0 for i in range(6)],
-                      'actions':actions}
-            render_pluribus_table(snapshot,0,len(actions),bb=2.0,show_positions=False,show_chips=False)
-        except (ImportError,TypeError,ValueError):pass
-    cols=st.columns(4)
-    for i,p in enumerate(g.players):
-        status='FOLDED' if p.folded else ('ALL-IN' if p.stack==0 else 'ACTIVE')
-        with cols[i%4]:
-            st.markdown(f'**{"🟢 " if i==g.turn and not g.finished else ""}{p.name}**')
-            st.caption(f'${p.stack} · {status}'+(' · BTN' if i==g.button else ''))
-    st.markdown('**Board:** '+('  '.join(g.board) if g.board else 'Preflop'))
-    st.markdown('**Your cards:** '+'  '.join(g.players[0].hole))
+    from pluribus_table import render_simulation_game_table
+    render_simulation_game_table(g)
     if g.finished:
         for idx,pot in enumerate(g.pots):
             st.write(f'{"Main" if idx==0 else "Side"} pot ${pot["amount"]}: '+', '.join(g.players[i].name for i in pot['winners']))
