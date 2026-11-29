@@ -110,7 +110,10 @@ def render_simulation_lab():
     if state_key not in st.session_state:
         st.session_state[state_key]={'hand':None,'records':[]}
     state=st.session_state[state_key]
-    play,hud,experiments=st.tabs(['Play Poker','My HUD & Performance','Strategy Experiments'])
+    full,play,hud,experiments=st.tabs(['Full-Hand Play · 3A','Preflop Practice · 2','My HUD & Performance · 2','Strategy Experiments'])
+    with full:
+        from simulation_3a_ui import render_simulation_3a
+        render_simulation_3a()
     with play:
         a,b,c=st.columns(3)
         game_type=a.selectbox('Game', ['Tournament','Cash'],key='m2_game')
