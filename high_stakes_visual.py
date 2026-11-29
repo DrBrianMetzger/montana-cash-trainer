@@ -132,11 +132,39 @@ def render_table(spot, selected_player):
     st.caption('Stacks are starting stacks; pot is at the start of the current street. Anonymous folds are not assigned to seats.')
 
 
-def render_high_stakes_room(load_seed):
-    """High Stakes room; intentionally does not write Pluribus state or database."""
-    from high_stakes.trainer import decisions, reveal
+def render_high_stakes_room(load_seed, db=None):
+    from helena_player_pool import PoolStore
+    from high_stakes_log import render_log, render_saved
 
     st.header('High Stakes Decision Lab')
+    if st.session_state.pop('hs_log_saved', False):
+        for key in ('hs_log_id', 'hs_log_note', 'hs_log_source', 'hs_log_timestamp', 'hs_log_cards'):
+            st.session_state.pop(key, None)
+        st.success('Observation saved.')
+
+    mode = st.radio('High Stakes tools', ('Decision training', 'Log hand / observation', 'Saved observations'),
+                    horizontal=True, label_visibility='collapsed', key='hs_v_mode')
+    if mode == 'Decision training':
+        render_decision_training(load_seed)
+        return
+
+    store = PoolStore(getattr(db, 'cloud', None))
+    if not store.cloud:
+        st.info('Connect Supabase to log and review observations.')
+        return
+    if mode == 'Saved observations':
+        render_saved(store)
+        return
+    try:
+        hands = load_seed(Path(__file__).resolve().parent / 'high_stakes' / 'seed' / 'hands.jsonl')
+    except (OSError, ValueError, KeyError):
+        hands = {}
+    render_log(store, {player for hand in hands.values() for player in hand.get('drill_players', [])})
+
+
+def render_decision_training(load_seed):
+    from high_stakes.trainer import decisions, reveal
+
     seed = Path(__file__).resolve().parent / 'high_stakes' / 'seed' / 'hands.jsonl'
     try:
         hands = load_seed(seed)

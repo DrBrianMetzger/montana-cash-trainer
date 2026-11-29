@@ -33,12 +33,12 @@ class PoolStore:
         self.base = cloud.url.split('/rest/v1/')[0] + '/rest/v1/' if cloud else None
         self.key = cloud.key if cloud else None
 
-    def request(self, table, method='GET', params=None, record=None):
+    def request(self, table, method='GET', params=None, record=None, prefer='return=representation'):
         if not self.cloud:
             raise RuntimeError('Supabase is not configured. Profile changes cannot be saved persistently.')
         url = self.base + table + ('?' + urlencode(params) if params else '')
         headers = {'apikey':self.key,'Authorization':'Bearer '+self.key,'Content-Type':'application/json',
-                   'Accept':'application/json','Prefer':'return=representation'}
+                   'Accept':'application/json','Prefer':prefer}
         data = json.dumps(record).encode() if record is not None else None
         try:
             with urlopen(Request(url,data=data,headers=headers,method=method),timeout=12) as res:
