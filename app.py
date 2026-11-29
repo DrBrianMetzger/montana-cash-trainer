@@ -1,5 +1,4 @@
 from helena_bot import HelenaLimpCaller
-from helena_experiment_ui import render_helena_experiment
 """Montana Cash Game Trainer 1.1 — unified application."""
 import json
 from pathlib import Path
@@ -82,8 +81,6 @@ if page=='Mastery & Hand Histories':
     render_mastery_dashboard()
 elif page=='MCT Poker Simulation Lab':
     render_simulation_lab()
-    with st.expander("Helena limp-caller · seeded isolation comparison"):
-        render_helena_experiment()
 elif page=='Montana Practice Table':
     render_practice_shell(db, render_table)
     if st.checkbox('Show legacy heads-up engine (developer testing)', value=False):
