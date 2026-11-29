@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import streamlit as st
 from training_db import TrainingDB, uid, now
+from leak_exploit_finder import render_leak_exploit_finder
 from personas import DEFAULTS, default_profile, validate_profile, POSITIONS, RANGE_TYPES
 from game_engine import Game
 from table_ui import render_table
@@ -49,7 +50,7 @@ if not st.session_state.get('pb_db_loaded'):
 
 st.title('♠ Montana Cash Game Trainer')
 st.caption('Version 1.8 · adaptive drills, Helena course, visual table, Pluribus and solver explorer')
-sections=['Mastery & Hand Histories','Montana Practice Table','MCT Poker Simulation Lab','Cash Game Lessons','Helena Cash Lab','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','High Stakes Decision Lab','GTO+ Strategy Library','Opponent Lab — coming next','Leak Finder — coming next','Study Academy — coming later']
+sections=['Mastery & Hand Histories','Montana Practice Table','MCT Poker Simulation Lab','Cash Game Lessons','Helena Cash Lab','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','High Stakes Decision Lab','GTO+ Strategy Library','Opponent Lab — coming next','LeakExploitFinder 1.0','Study Academy — coming later']
 with st.sidebar:
     st.header('Training rooms')
     page=st.radio('Navigate',sections,key='navigation')
@@ -177,13 +178,8 @@ elif page=='Opponent Lab — coming next':
                 st.success('Profile saved in SQLite. Export a backup to preserve it across redeployments.')
             except (ValueError,TypeError,KeyError) as exc: st.error(str(exc))
     st.info('The 13×13 range grid and calibrated opponent behavior remain future work. The playable table uses explicit heuristic actions.')
-elif page=='Leak Finder — coming next':
-    st.header('Leak Finder · foundation')
-    rows=db.rows('decisions')
-    st.write(f'{len(rows)} decisions recorded in the shared database.')
-    for source in ('montana_practice','pluribus_prediction','gto_exact','live_review'):
-        st.metric(source.replace('_',' ').title(),sum(r['source']==source for r in rows))
-    st.caption('Sources remain separate. Pluribus prediction accuracy is not poker EV; GTO frequency is not EV loss.')
+elif page=='LeakExploitFinder 1.0':
+    render_leak_exploit_finder(db)
 else:
     st.header('Study Academy · coming later')
     st.info('The first three guided lessons are available under Cash Game Lessons. Expanded curriculum is future work.')
