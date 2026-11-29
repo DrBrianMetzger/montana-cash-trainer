@@ -49,14 +49,36 @@ class Player:
 
 class Game:
     def __init__(self,stacks=None,seed=None):
-        stacks=stacks or [200,50,80,100,120,200,200,400]
+        stacks=stacks or [200,200,80,100,120,200,150,60]
         if not 4<=len(stacks)<=9:raise ValueError('4–9 players')
         self.rng=random.Random(seed)
         profiles=['hero','trevor','iggy','steve','jen17','alex','passive','short','aggressive']
         self.players=[Player('YOU' if i==0 else PROFILES[profiles[i]].display_name,int(v),profiles[i]) for i,v in enumerate(stacks)]
         self.button=-1;self.hand_no=0;self.completed=[];self.log=[];self.rake=0
         self.helena_assumptions=DEFAULT_ASSUMPTIONS;self.bot_rule_events=[]
+        self.trevor_initial_buyin = int(stacks[1]) if len(stacks)>1 else 0
+        self.trevor_total_buyins = self.trevor_initial_buyin
+        self.trevor_rebuys = 0
+        self.trevor_peak_profit = 0
         self.new_hand()
+
+    def trevor_session_summary(self):
+        """Session trajectory, not an inferred in-hand strategy or departure probability."""
+        if len(self.players)<2 or self.players[1].profile!='trevor':
+            return dict(current_profit=0,peak_profit=0,drawdown=0,rebuys=0)
+        profit=self.players[1].stack-self.trevor_total_buyins
+        return dict(current_profit=profit,peak_profit=self.trevor_peak_profit,
+                    drawdown=max(0,self.trevor_peak_profit-profit),rebuys=self.trevor_rebuys)
+
+    def trevor_rebuy(self):
+        """Explicitly rebuy after busting; do not fabricate a probability."""
+        if not self.finished or len(self.players)<2 or self.players[1].profile!='trevor':
+            raise ValueError('Trevor rebuy is only available between completed hands')
+        if self.players[1].stack!=0 or self.trevor_rebuys>=1:
+            raise ValueError('Trevor may rebuy once after busting')
+        self.players[1].stack=200
+        self.trevor_total_buyins+=200
+        self.trevor_rebuys+=1
 
     def new_hand(self):
         if self.hand_no and not self.finished:raise ValueError('Finish the current hand first')
@@ -205,6 +227,9 @@ class Game:
         if sum(payout.values())!=self.pot:raise RuntimeError('Pot settlement imbalance')
         for i,v in payout.items():self.players[i].stack+=v
         self.winnings=payout
+        if len(self.players)>1 and self.players[1].profile=='trevor':
+            self.trevor_peak_profit=max(self.trevor_peak_profit,
+                                        self.players[1].stack-self.trevor_total_buyins)
         self.log.append('Settlement: '+', '.join(f'{self.players[i].name} +${v}' for i,v in payout.items() if v))
         self.completed.append({'hand':self.hand_no,'hero_vpip':self.players[0].vpip,'hero_pfr':self.players[0].pfr,
                                'hero_dealt':self.players[0].dealt,'hero_won':payout[0],

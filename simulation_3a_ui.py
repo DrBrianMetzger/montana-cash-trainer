@@ -3,7 +3,7 @@ import json
 import streamlit as st
 from simulation_3a_engine import Game, CAP
 
-DEFAULT_STACKS=[200,50,80,100,120,200,200,400]
+DEFAULT_STACKS=[200,200,80,100,120,200,150,60]
 
 def _show_table(g):
     st.markdown('### ♠ Helena Cash Table · $1/$2')
@@ -43,6 +43,14 @@ def render_simulation_3a():
     _show_table(g)
     if g.finished:
         st.success('Hand complete. Stack balances and statistics carried forward.')
+        if len(g.players)>1 and g.players[1].profile=='trevor':
+            summary=g.trevor_session_summary()
+            st.caption(f'Trevor session: ${summary["current_profit"]:+} profit · peak ${summary["peak_profit"]:+} · drawdown ${summary["drawdown"]} · rebuys {summary["rebuys"]}/1')
+            if summary['drawdown']>=150 and summary['peak_profit']>0:
+                st.info('Trevor may cash out after giving back a substantial portion of his peak profit. This is an observed tendency, not a measured departure probability.')
+            if g.players[1].stack==0 and summary['rebuys']<1:
+                if st.button('Trevor rebuys $200 (optional)',key=f'trevor_rebuy_{g.hand_no}'):
+                    g.trevor_rebuy();st.rerun()
         if st.button('Deal next hand',type='primary',key='m3a_next'):
             g.new_hand();g.auto_to_hero();st.rerun()
     elif g.turn==0:
