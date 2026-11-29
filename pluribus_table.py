@@ -127,7 +127,7 @@ def last_aggression(hand: dict, decision_idx: int, bb: float) -> dict | None:
             last = {'seat': int(parts[0][1:])-1, 'target_bb': target, 'label': f'{kind} to {target:g} BB'}
     return last
 
-def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, show_positions=True, show_chips=True) -> None:
+def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, show_positions=True, show_chips=True, positions_override=None) -> None:
     state = state_at(hand, decision_idx)
     players = hand['players']
     count = min(len(players), 6)
@@ -159,7 +159,7 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     .pb-amount{font-weight:800;font-size:11px;background:#14282c;border:1px solid #ead3a4;border-radius:14px;padding:4px 7px;max-width:112px;white-space:normal;line-height:1.2;text-align:center}
     @media(max-width:650px){.pb-action-strip{top:61%;font-size:10px;padding:4px 7px;max-width:75%}.pb-felt{height:290px;border-width:8px}.pb-seat{width:83px;font-size:9px}.pb-badge{width:34px;height:34px;font-size:10px}.pb-amount{font-size:10px;max-width:85px}.pb-chip{gap:3px}.pb-card{width:25px;height:35px;font-size:15px}.pb-center{font-size:12px}}
     </style>''', unsafe_allow_html=True)
-    positions = infer_positions(hand) if show_positions else None
+    positions = (positions_override if positions_override is not None else infer_positions(hand)) if show_positions else None
     seats = []
     for i, name in enumerate(players):
         x,y=COORDS[i]

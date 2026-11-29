@@ -129,13 +129,8 @@ def render_simulation_lab():
             st.rerun()
         h=state['hand']
         if h:
-            st.markdown('''<style>.mct-m2-felt{background:radial-gradient(ellipse,#21885f,#064a36);border:11px solid #273638;border-radius:45% / 38%;padding:27px 25px;color:white;text-align:center;box-shadow:inset 0 0 0 3px #a9c9b4}.mct-m2-seats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:10px 0}.mct-m2-seat{background:#123d34;border:1px solid #a0b7aa;border-radius:11px;padding:11px 4px}.mct-m2-hero{border:3px solid #ffda64}.mct-m2-cards{font-size:28px;font-weight:800}</style>''',unsafe_allow_html=True)
-            seats=[]
-            for p in POSITIONS:
-                role = 'YOU' if p==h['hero'] else ('Helena limp-caller' if p=='HJ' else 'Opponent')
-                status = ' · LIMPED' if p=='HJ' and h['limp'] else (' · FOLDED' if p=='HJ' else '')
-                seats.append(f'<div class="mct-m2-seat {"mct-m2-hero" if p==h["hero"] else ""}"><b>{p}</b><div>{role}{status}</div><small>{h["depth"]} BB start</small></div>')
-            st.markdown('<div class="mct-m2-felt"><div class="mct-m2-seats">'+''.join(seats)+'</div><div>Preflop · Pot '+f'{h["pot"]:g} BB · To call {h["to_call"]:g} BB'+'</div><div class="mct-m2-cards">'+ ' '.join(map(_card,h['cards']))+'</div><b>Hero: '+h['hero']+'</b></div>',unsafe_allow_html=True)
+            from simulation_table_adapter import render_simulation_table
+            render_simulation_table(h)
             st.write('**Before your action:** '+' · '.join(h['history']))
             if not h['complete']:
                 choices=['Check','Raise'] if h['to_call']==0 else ['Fold','Call','Raise']
