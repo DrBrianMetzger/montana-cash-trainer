@@ -1,0 +1,23 @@
+MCT High Stakes Review & Promote — browser upload instructions
+
+1. GitHub: DrBrianMetzger/montana-cash-trainer, branch main.
+2. Upload these replacement files to these exact paths:
+   high_stakes_log.py
+   high_stakes_visual.py
+   high_stakes/trainer.py
+   high_stakes/setup_promoted_hands.sql (new file)
+3. Supabase SQL Editor: paste and run high_stakes/setup_promoted_hands.sql ONCE.
+4. Wait for Streamlit to redeploy (or use Manage app > Reboot if needed).
+5. High Stakes Decision Lab > Saved observations: open the Garrett hand.
+   Review parsed actions, then click Review & promote to training if offered.
+6. High Stakes Decision Lab > Decision training: choose Garrett Adelstein.
+   Uncheck Known hero cards if a saved hand has no recorded hero cards.
+   Choose a street to drill. The answer is revealed only after locking a guess.
+
+Existing saved observations and seed hands are not deleted. The source note stays unchanged.
+The new table stores an approved snapshot, not a replacement for the original observation.
+Unknown stacks/pot sizes remain unknown. This is historical-action prediction, not GTO.
+
+NOTE: This patch is based on the three files supplied in chat, not a live GitHub-main audit.
+The original shorthand parser handles common prose, but is not a full PHH parser.
+If your latest GitHub main changed any of these three files, compare before replacing.

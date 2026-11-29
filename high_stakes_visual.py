@@ -144,11 +144,11 @@ def render_high_stakes_room(load_seed, db=None):
 
     mode = st.radio('High Stakes tools', ('Decision training', 'Log hand / observation', 'Saved observations'),
                     horizontal=True, label_visibility='collapsed', key='hs_v_mode')
+    store = PoolStore(getattr(db, 'cloud', None))
     if mode == 'Decision training':
-        render_decision_training(load_seed)
+        render_decision_training(load_seed, store if store.cloud else None)
         return
 
-    store = PoolStore(getattr(db, 'cloud', None))
     if not store.cloud:
         st.info('Connect Supabase to log and review observations.')
         return
@@ -162,7 +162,7 @@ def render_high_stakes_room(load_seed, db=None):
     render_log(store, {player for hand in hands.values() for player in hand.get('drill_players', [])})
 
 
-def render_decision_training(load_seed):
+def render_decision_training(load_seed, store=None):
     from high_stakes.trainer import decisions, reveal
 
     seed = Path(__file__).resolve().parent / 'high_stakes' / 'seed' / 'hands.jsonl'
@@ -171,6 +171,16 @@ def render_decision_training(load_seed):
     except (OSError, ValueError, KeyError) as exc:
         st.error(f'Could not load High Stakes hand histories: {exc}')
         return
+    if store is not None:
+        try:
+            promoted = store.request('mct_high_stakes_promoted_hands',
+                                     params={'select': 'hand', 'limit': 1000})
+            for item in promoted:
+                hand = item.get('hand')
+                if isinstance(hand, dict) and hand.get('id') and hand.get('streets'):
+                    hands[hand['id']] = hand
+        except RuntimeError as exc:
+            st.warning(f'Could not load promoted hands: {exc}')
     players = sorted({p for h in hands.values() for p in h.get('drill_players', [])})
     if not players:
         st.info('No High Stakes hands available.')
@@ -187,7 +197,7 @@ def render_decision_training(load_seed):
         require_cards = b.checkbox('Known hero cards', value=True, key='hs_v_known')
     filters = (player, street, depth, size, require_cards)
     spots = list(decisions(hands, player, depth, None if street == 'Any' else street.lower(), size, require_cards))
-    st.caption(f'{len(spots)} matching decision spots · {len(hands)} seed hands')
+    st.caption(f'{len(spots)} matching decision spots · {len(hands)} hands (seed + promoted)')
     if not spots:
         st.info('No decisions match these filters.')
         return
