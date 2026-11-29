@@ -1,3 +1,5 @@
+from helena_bot import HelenaLimpCaller
+from helena_experiment_ui import render_helena_experiment
 """Montana Cash Game Trainer 1.1 — unified application."""
 import json
 from pathlib import Path
@@ -80,6 +82,8 @@ if page=='Mastery & Hand Histories':
     render_mastery_dashboard()
 elif page=='MCT Poker Simulation Lab':
     render_simulation_lab()
+    with st.expander("Helena limp-caller · seeded isolation comparison"):
+        render_helena_experiment()
 elif page=='Montana Practice Table':
     render_practice_shell(db, render_table)
     if st.checkbox('Show legacy heads-up engine (developer testing)', value=False):
@@ -112,10 +116,20 @@ elif page=='Montana Practice Table':
         else:
             st.info('Select a scripted opponent response for engine testing. Personas do not yet act autonomously.')
             to_call=max(0,game.hero_street-game.villain_street)
-            response=st.selectbox('Opponent response', ['Fold','Call'] if to_call>0 else ['Check','Bet'])
+            auto=st.checkbox('Helena limp-caller bot (assumed frequencies)',key='mct_helena_auto')
+            variant=st.selectbox('Bot variant',['tighter','baseline','stickier'],key='mct_helena_variant') if auto else 'baseline'
+            response=st.selectbox('Opponent response', ['Fold','Call'] if to_call>0 else ['Check','Bet']) if not auto else None
             opp_amount=st.number_input('Opponent bet ($)',min_value=2.0,value=2.0) if response=='Bet' else None
             if st.button('Apply opponent response'):
-                try: game.opponent(response,opp_amount);st.rerun()
+                try:
+                    if auto:
+                        import random
+                        bot=HelenaLimpCaller(variant)
+                        legal=['Fold','Call'] if to_call>0 else ['Check','Bet']
+                        situation='facing_isolation' if to_call>0 else 'postflop_first_action'
+                        response=bot.decide({'legal_actions':legal,'situation':situation,'raise_to':game.hero_street,'top_pair':False,'rng':random.Random()})['action']
+                        opp_amount=2.0 if response=='Bet' else None
+                    game.opponent(response,opp_amount);st.rerun()
                 except ValueError as exc: st.error(str(exc))
         st.code('\n'.join(game.history) or 'No actions yet',language=None)
         st.caption('No automatic board runout, rake deduction, multiway opponent logic, or cap-overflow handling is claimed in this foundation.')
