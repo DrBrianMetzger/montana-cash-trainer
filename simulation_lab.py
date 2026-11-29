@@ -1,110 +1,179 @@
-"""Isolated first milestone: six-max 30BB tournament preflop simulation.
+"""MCT Simulation Lab milestone 2: opponent-aware preflop play.
 
-This is deliberately NOT a full-hand engine: no board, showdown, or EV claims.
-Tracks observed hero preflop actions and exports a session JSON.
+Intentionally does not claim full-hand simulation, validated EV, or true HUD frequencies.
+Standalone module; existing MCT navigation calls render_simulation_lab().
 """
 import json
 import random
 from datetime import datetime, timezone
 import streamlit as st
 
-POSITIONS = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB']
+from helena_bot import HelenaLimpCaller
+
+POSITIONS = ('UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB')
 RANKS = '23456789TJQKA'
 SUITS = 'shdc'
+PROFILES = {
+    'Helena limp-caller · tighter': 'tighter',
+    'Helena limp-caller · baseline': 'baseline',
+    'Helena limp-caller · stickier': 'stickier',
+}
 
-def new_hand(depth=30):
+def _pct(n, d):
+    return f'{100*n/d:.1f}%' if d else '—'
+
+def _card(c):
+    return c[0] + {'s':'♠','h':'♥','d':'♦','c':'♣'}[c[1]]
+
+def make_spot(depth=30, profile='baseline', seed=None, game_type='Tournament'):
+    """Generate one decision opportunity, not a fully dealt hand.
+
+    Forced blinds 0.5/1 and one BB ante in tournaments. The profile is applied
+    to the HJ limp opportunity. All probabilities are illustrative assumptions.
+    """
+    rng = random.Random(seed) if seed is not None else random.Random()
     deck = [r+s for r in RANKS for s in SUITS]
-    random.shuffle(deck)
-    hero_position = random.choice(POSITIONS)
-    # A new hand is an independent decision drill, not a continuing tournament.
-    seats = {p: {'stack':depth, 'cards':deck[2*i:2*i+2]} for i,p in enumerate(POSITIONS)}
-    return {'hero_position':hero_position,'hero_cards':seats[hero_position]['cards'],
-            'depth':depth,'pot':2.5,'to_call':0.0,'open_position':None,
-            'open_size':None,'seats':seats,'complete':False,'action':None,
-            'ante':1.0,'history':['Blinds 0.5 / 1 BB; BB ante 1 BB'],
-            'hand_id':datetime.now(timezone.utc).isoformat()}
-
-def _prehero(h):
-    """Generate an explicit, simplified preflop spot before hero acts."""
-    hp = POSITIONS.index(h['hero_position'])
-    for p in POSITIONS[:hp]:
-        if p in ('SB','BB'): continue
-        # One open maximum; conservative toy ranges, not calibrated population stats.
-        if h['open_position'] is None and random.random()<0.23:
-            h['open_position']=p
-            h['open_size']=2.5
-            h['pot']+=2.5
-            h['history'].append(f'{p} opens to 2.5 BB')
-        else:
-            h['history'].append(f'{p} folds')
-    if h['hero_position']=='BB':
-        h['to_call']=(h['open_size'] or 1.0)-1.0
-    elif h['hero_position']=='SB':
-        h['to_call']=(h['open_size'] or 1.0)-0.5
+    rng.shuffle(deck)
+    hero = rng.choice(('CO','BTN','SB','BB'))
+    villain = 'HJ'
+    ante = 1.0 if game_type == 'Tournament' else 0.0
+    pot = 1.5 + ante
+    # The limper is only generated when hero acts after HJ.
+    bot = HelenaLimpCaller(profile)
+    limp = rng.random() < bot.limp_probability
+    history = ['SB posts 0.5 BB', 'BB posts 1 BB']
+    if ante: history.append('BB posts 1 BB ante')
+    history.append('UTG folds')
+    if limp:
+        pot += 1.0
+        history.append('HJ limps 1 BB')
     else:
-        h['to_call']=h['open_size'] or 1.0
-    h['to_call']=round(max(0,h['to_call']),2)
-    return h
+        history.append('HJ folds')
+    for p in ('CO','BTN'):
+        if p == hero: break
+        history.append(f'{p} folds')
+    if hero == 'SB': to_call = 0.5
+    elif hero == 'BB': to_call = 0.0 if not limp else 0.0
+    else: to_call = 1.0
+    # A BB hero can check behind a limp; this is a free-option spot.
+    cards = deck[:2]
+    return dict(hand_id=datetime.now(timezone.utc).isoformat(), hero=hero,
+                cards=cards, depth=depth, game_type=game_type, profile=profile,
+                pot=pot, ante=ante, limp=limp, to_call=to_call, history=history,
+                complete=False, result=None, response=None)
 
-def _record(h,action,raise_to,records):
-    if h['complete']: return
-    facing_open = h['open_position'] is not None
-    vpip = action in ('Call','Raise')
-    pfr = action=='Raise'
-    threebet = pfr and facing_open
-    records.append({'hand_id':h['hand_id'],'position':h['hero_position'],
-                    'effective_stack_bb':h['depth'],'facing_open':facing_open,
-                    'action':action,'raise_to_bb':raise_to if pfr else None,
-                    'vpip':vpip,'pfr':pfr,'threebet':threebet,
-                    'opportunity_3bet':facing_open,'source':'mct_simulation_preflop_v1'})
-    h['action']=action;h['complete']=True
-    h['history'].append(f"Hero ({h['hero_position']}) {action.lower()}"+(f' to {raise_to:g} BB' if pfr else ''))
+def resolve_spot(h, action, raise_to, rng=None):
+    """Simulate *only* HJ's preflop response to hero's isolation raise.
+    Returns a new result; no board, settlement, or equity is simulated.
+    """
+    rng = rng or random.Random()
+    if action not in ('Fold','Call','Check','Raise'):
+        raise ValueError('Unsupported action')
+    if action == 'Check' and h['to_call'] != 0: raise ValueError('Cannot check facing a bet')
+    if action == 'Call' and h['to_call'] <= 0: raise ValueError('No wager to call')
+    if action == 'Raise':
+        minimum = 2.0
+        if raise_to is None or not minimum <= float(raise_to) <= h['depth']:
+            raise ValueError('Invalid raise size')
+    response = None
+    if action == 'Raise' and h['limp']:
+        # Bot uses existing MCT Helena persona implementation.
+        bot = HelenaLimpCaller(h['profile'])
+        # Dollar conversion assumes 1/2 cash or a 2-unit BB for relative sizing.
+        result = bot.decide({'situation':'facing_isolation',
+                             'raise_to':float(raise_to)*2,
+                             'legal_actions':['Call','Fold'], 'rng':rng})
+        response = result['action']
+    return {'action':action, 'raise_to_bb':float(raise_to) if action=='Raise' else None,
+            'opponent_response':response,
+            'note':'Preflop response only; no flop or EV is simulated'}
 
-def _pct(n,d): return f'{100*n/d:.1f}%' if d else '—'
+def _record(h, result):
+    action = result['action']
+    voluntary = action in ('Call','Raise')
+    # BB check is not VPIP. SB complete counts as VPIP.
+    return {'hand_id':h['hand_id'], 'game_type':h['game_type'],
+            'profile':h['profile'], 'position':h['hero'],
+            'effective_stack_bb':h['depth'], 'limper_present':h['limp'],
+            'action':action, 'raise_to_bb':result['raise_to_bb'],
+            'opponent_response':result['opponent_response'],
+            'vpip_sample':voluntary, 'pfr_sample':action=='Raise',
+            'isolation_opportunity':h['limp'] and h['hero']!='BB',
+            'isolation_raise':h['limp'] and action=='Raise',
+            'source':'mct_simulation_milestone_2_assumption_based'}
 
 def render_simulation_lab():
     st.header('♠ MCT Poker Simulation Lab')
-    st.caption('Milestone 1 · six-max tournament preflop decisions · not yet a full-hand simulator')
-    st.info('This initial release measures your preflop tendencies. It does not yet deal flops, model opponents through showdown, calculate EV, or estimate win rate. Opponent opens are illustrative, not calibrated.')
-    key='mct_sim_v1'
-    if key not in st.session_state:
-        st.session_state[key]={'hand':None,'records':[]}
-    s=st.session_state[key]
-    depth=st.select_slider('Effective stack (BB)',options=[10,15,20,30,50],value=30,key='mct_sim_depth')
-    a,b=st.columns([1,2])
-    if a.button('Deal new decision',type='primary',use_container_width=True):
-        s['hand']=_prehero(new_hand(depth));st.rerun()
-    if b.button('Reset session stats',disabled=not s['records']):
-        s['records']=[];st.rerun()
-    h=s['hand']
-    if h:
-        cards=h['hero_cards']
-        def pretty(card):return card[0]+{'s':'♠','h':'♥','d':'♦','c':'♣'}[card[1]]
-        st.markdown('''<style>.mct-sim-felt{border:12px solid #273238;border-radius:48% / 43%;background:radial-gradient(ellipse,#23835b,#0b4834);padding:34px 25px;min-height:290px;color:white;text-align:center;box-shadow:inset 0 0 0 3px #a5c6ad}.mct-sim-seats{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin:12px 0}.mct-sim-seat{border:1px solid #8bb29f;background:#143a33;border-radius:12px;padding:10px 3px}.mct-sim-hero{border:3px solid #f8c85b}.mct-sim-cards{font-size:30px;font-weight:800}</style>''',unsafe_allow_html=True)
-        seats=''.join(f'<div class="mct-sim-seat {"mct-sim-hero" if p==h["hero_position"] else ""}"><b>{p}</b><div>{"YOU" if p==h["hero_position"] else "Opponent"}</div><small>{h["depth"]} BB start</small></div>' for p in POSITIONS)
-        st.markdown(f'<div class="mct-sim-felt"><div class="mct-sim-seats">{seats}</div><div>Pot: {h["pot"]:g} BB · To call: {h["to_call"]:g} BB</div><div class="mct-sim-cards">{pretty(cards[0])} {pretty(cards[1])}</div><b>{h["hero_position"]} · {h["depth"]} BB</b></div>',unsafe_allow_html=True)
-        st.write('**Action before you:** '+ ' · '.join(h['history'][1:]) if len(h['history'])>1 else '**Action before you:** Unopened pot')
-        if not h['complete']:
-            actions=['Fold','Call','Raise'] if h['to_call']>0 else ['Check','Raise']
-            action=st.radio('Your decision',actions,horizontal=True,key='mct_sim_action')
-            raise_to=None
-            if action=='Raise':
-                minimum=max(2.0,2*(h['open_size'] or 1.0))
-                raise_to=st.number_input('Raise to (BB)',min_value=float(minimum),max_value=float(h['depth']),value=float(min(h['depth'],max(minimum,3*(h['open_size'] or 1.0)))),step=0.5,key='mct_sim_raise')
-            if st.button('Record decision',type='primary'):
-                _record(h,action,raise_to,s['records']);st.rerun()
-        else:
-            st.success('Decision recorded. Deal another hand to continue.')
-            st.caption('No solver grade is assigned; this is a behavioral observation.')
-    records=s['records'];n=len(records)
-    st.subheader('Your preflop HUD · this session')
-    a,b,c,d=st.columns(4)
-    a.metric('Hands',n)
-    b.metric('VPIP',_pct(sum(x['vpip'] for x in records),n))
-    c.metric('PFR',_pct(sum(x['pfr'] for x in records),n))
-    opp=sum(x['opportunity_3bet'] for x in records)
-    d.metric('3-bet',_pct(sum(x['threebet'] for x in records),opp),help=f'{opp} observed 3-bet opportunities')
-    st.caption('VPIP/PFR are based on independent sampled preflop decision spots; they are not yet equivalent to HUD frequencies from continuously dealt full hands. No persistent database write is implemented in this milestone.')
-    if records:
-        st.dataframe(records,use_container_width=True,hide_index=True)
-        st.download_button('Download simulation session (JSON)',json.dumps(records,indent=2),file_name='mct_simulation_preflop_session.json',mime='application/json')
+    st.caption('Milestone 2 · Helena opponent-aware preflop practice · full-hand simulation is a future milestone')
+    st.info('The Helena opponent can now limp and respond to isolation raises. Frequencies are ASSUMED, not measured. This module does not deal postflop streets, calculate EV, or estimate BB/100.')
+    state_key='mct_sim_m2'
+    if state_key not in st.session_state:
+        st.session_state[state_key]={'hand':None,'records':[]}
+    state=st.session_state[state_key]
+    play,hud,experiments=st.tabs(['Play Poker','My HUD & Performance','Strategy Experiments'])
+    with play:
+        a,b,c=st.columns(3)
+        game_type=a.selectbox('Game', ['Tournament','Cash'],key='m2_game')
+        depths=[10,15,20,30,50,100,250] if game_type=='Tournament' else [30,50,100,150,200]
+        depth=b.select_slider('Effective stack (BB)', options=depths, value=30 if game_type=='Tournament' else 100,key='m2_depth')
+        label=c.selectbox('Opponent profile',list(PROFILES),index=1,key='m2_profile')
+        profile=PROFILES[label]
+        bot=HelenaLimpCaller(profile)
+        st.caption(f'Assumed HJ limp frequency: {bot.limp_probability:.0%}. When facing an isolation raise, the model uses its size-dependent calling assumption. This is not a population estimate.')
+        x,y=st.columns([2,1])
+        if x.button('Deal new decision',type='primary',use_container_width=True,key='m2_deal'):
+            state['hand']=make_spot(depth,profile,game_type=game_type)
+            st.rerun()
+        if y.button('Reset session stats',disabled=not state['records'],key='m2_reset'):
+            state['records']=[]
+            st.rerun()
+        h=state['hand']
+        if h:
+            st.markdown('''<style>.mct-m2-felt{background:radial-gradient(ellipse,#21885f,#064a36);border:11px solid #273638;border-radius:45% / 38%;padding:27px 25px;color:white;text-align:center;box-shadow:inset 0 0 0 3px #a9c9b4}.mct-m2-seats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:10px 0}.mct-m2-seat{background:#123d34;border:1px solid #a0b7aa;border-radius:11px;padding:11px 4px}.mct-m2-hero{border:3px solid #ffda64}.mct-m2-cards{font-size:28px;font-weight:800}</style>''',unsafe_allow_html=True)
+            seats=[]
+            for p in POSITIONS:
+                role = 'YOU' if p==h['hero'] else ('Helena limp-caller' if p=='HJ' else 'Opponent')
+                status = ' · LIMPED' if p=='HJ' and h['limp'] else (' · FOLDED' if p=='HJ' else '')
+                seats.append(f'<div class="mct-m2-seat {"mct-m2-hero" if p==h["hero"] else ""}"><b>{p}</b><div>{role}{status}</div><small>{h["depth"]} BB start</small></div>')
+            st.markdown('<div class="mct-m2-felt"><div class="mct-m2-seats">'+''.join(seats)+'</div><div>Preflop · Pot '+f'{h["pot"]:g} BB · To call {h["to_call"]:g} BB'+'</div><div class="mct-m2-cards">'+ ' '.join(map(_card,h['cards']))+'</div><b>Hero: '+h['hero']+'</b></div>',unsafe_allow_html=True)
+            st.write('**Before your action:** '+' · '.join(h['history']))
+            if not h['complete']:
+                choices=['Check','Raise'] if h['to_call']==0 else ['Fold','Call','Raise']
+                choice=st.radio('Your decision',choices,horizontal=True,key='m2_action')
+                raise_to=None
+                if choice=='Raise':
+                    raise_to=st.number_input('Raise to (BB)',min_value=2.0,max_value=float(h['depth']),value=float(min(h['depth'],5.0 if h['limp'] else 3.0)),step=0.5,key='m2_raise')
+                if st.button('Record decision',type='primary',key='m2_record'):
+                    try:
+                        result=resolve_spot(h,choice,raise_to)
+                        h['result']=result
+                        h['complete']=True
+                        state['records'].append(_record(h,result))
+                        st.rerun()
+                    except ValueError as exc: st.error(str(exc))
+            else:
+                r=h['result']
+                st.success('Recorded: '+r['action']+(f' to {r["raise_to_bb"]:g} BB' if r['raise_to_bb'] is not None else ''))
+                if r['opponent_response']:
+                    st.write('**Helena limp-caller responds:** '+r['opponent_response']+' (assumption-based simulation)')
+                st.caption('No postflop play or EV grade is assigned. Deal another hand to continue.')
+    with hud:
+        records=state['records']; n=len(records)
+        a,b,c,d=st.columns(4)
+        a.metric('Sampled decisions',n)
+        b.metric('VPIP (sample)',_pct(sum(r['vpip_sample'] for r in records),n))
+        c.metric('PFR (sample)',_pct(sum(r['pfr_sample'] for r in records),n))
+        opp=sum(r['isolation_opportunity'] for r in records)
+        d.metric('Isolation raise',_pct(sum(r['isolation_raise'] for r in records),opp),help=f'{opp} qualifying isolation opportunities')
+        st.warning('These percentages describe independently sampled decision spots, NOT standard HUD frequencies over continuously dealt hands. No persistent storage is enabled in this module.')
+        if records:
+            st.dataframe(records,use_container_width=True,hide_index=True)
+            st.download_button('Download session JSON',json.dumps(records,indent=2),file_name='mct_simulation_m2.json',mime='application/json',key='m2_download')
+    with experiments:
+        st.write('**Helena isolation-raise research preview**')
+        st.caption('The existing Monte Carlo experiment is a separate, simplified showdown-only proxy. It does not grade your decisions above or share a full-hand engine.')
+        try:
+            from helena_experiment_ui import render_helena_experiment
+            render_helena_experiment()
+        except ImportError:
+            st.info('To enable the existing Monte Carlo experiment here, retain helena_experiment_ui.py and helena_isolation.py in your repository. The interactive trainer still works without them.')
