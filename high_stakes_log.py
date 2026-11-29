@@ -12,6 +12,7 @@ PLAYERS = ('PR0DIGY', 'LLinusLLove', 'Linus Loeliger', 'Garrett Adelstein',
            'Andrew Robl', 'Matt Berkey', 'Biluzin')
 # The parser lives in its own module so capture and promotion use identical rules.
 from high_stakes_parser import parse_hand, preview_rows, extract_metadata
+from high_stakes_pot import add_street_pots
 
 POSITIONS = {'UTG', 'UTG1', 'UTG2', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB', 'MP', 'EP'}
 SUITS = {'s': 's', 'h': 'h', 'd': 'd', 'c': 'c', '♠': 's', '♥': 'h', '♦': 'd', '♣': 'c'}
@@ -141,6 +142,8 @@ def build_promoted_hand(record):
     stacks = {_canonical_actor(name, player): amount for name, amount in meta['stacks'].items()}
     seats = [dict(player=a, position=positions.get(a) or ('BTN' if a.lower() == 'button' else a.upper() if a.upper() in POSITIONS else None), stack_bb=(stacks[a] / blind if blind and a in stacks else None)) for a in sorted(actors)]
     effective = {opponent: min(stacks[player], stacks[opponent]) / blind for opponent in actors if opponent != player and player in stacks and opponent in stacks and blind}
+    pot_warnings = add_street_pots(active, seats, blind, meta['small_blind'], meta['ante'], text)
+    # Pot uncertainty is nonfatal: unknown pot values remain null.
     hand = dict(id='obs-'+str(record['id']), drill_players=[player], seats=seats,
                 shown_cards={**{a: cs for a, cs in revealed_by_player.items() if len(cs) == 2}, **({player: shown} if shown else {})},
                 effective_stack_bb_by_postflop_opponent={player: effective}, streets=active,
