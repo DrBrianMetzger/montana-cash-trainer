@@ -44,7 +44,7 @@ def _money(number, suffix=''):
     return float(number.replace(',', '')) * {'':1,'k':1000,'m':1000000}[suffix.lower()]
 
 # Accept both "Game: 100/200, ante 200" and "game 100 200 200 ante".
-GAME_WORDS = re.compile(r"^\s*(?:game|blinds?)\s*:?\s*(\d[\d,]*)\s*(?:/|\s+)\s*(\d[\d,]*)(?:\s*(?:/|,|\s+)\s*(?:ante\s*)?(\d[\d,]*)\s*(?:ante)?)?\s*$", re.I)
+GAME_WORDS = re.compile(r"^\s*(?:game|blinds?)\s*:?\s*(\d[\d,]*)\s*(?:/|\s+)\s*(\d[\d,]*)(?:\s*(?:/|,|\s+)\s*(?:(?:BB|big[ -]?blind)\s+)?(?:ante\s*)?(\d[\d,]*)\s*(?:ante)?)?\s*$", re.I)
 
 def _game_values(line):
     m = GAME_WORDS.fullmatch(line)

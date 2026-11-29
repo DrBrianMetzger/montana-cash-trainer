@@ -144,10 +144,12 @@ def build_promoted_hand(record):
     effective = {opponent: min(stacks[player], stacks[opponent]) / blind for opponent in actors if opponent != player and player in stacks and opponent in stacks and blind}
     pot_warnings = add_street_pots(active, seats, blind, meta['small_blind'], meta['ante'], text)
     # Pot uncertainty is nonfatal: unknown pot values remain null.
+    # One-BB rake is an explicit training assumption, not deducted mid-hand.
     hand = dict(id='obs-'+str(record['id']), drill_players=[player], seats=seats,
                 shown_cards={**{a: cs for a, cs in revealed_by_player.items() if len(cs) == 2}, **({player: shown} if shown else {})},
                 effective_stack_bb_by_postflop_opponent={player: effective}, streets=active,
                 small_blind=meta['small_blind'], big_blind=blind, ante=meta['ante'],
+                assumed_rake_bb=1.0, rake_is_assumption=True,
                 source_urls=[record['source_url']] if record.get('source_url') else [],
                 observation_id=str(record['id']))
     return hand, errors
@@ -238,6 +240,8 @@ def render_saved(store):
                     else:
                         st.caption('New stacks (BB): ' + str({x['player']: x['stack_bb'] for x in replacement['seats']}))
                         st.caption('Blinds: ' + str(replacement.get('small_blind')) + '/' + str(replacement.get('big_blind')))
+                        st.caption('Street-start pots (BB): ' + str({x['street']: x.get('pot_bb') for x in replacement['streets']}))
+                        st.caption('Assumed rake: 1 BB, applied at settlement only.')
                     approved = st.checkbox('I verified this transcription against the source',
                                            key='hs_repair_verify_'+str(record['id']))
                     if st.button('Update promoted hand in Supabase', disabled=bool(issues) or not approved,
