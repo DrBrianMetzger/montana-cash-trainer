@@ -32,18 +32,69 @@ def _action_name(v):
     return None
 
 
+# Structured metadata is parsed independently of action order. Never infer values.
+MONEY = r"\$?([0-9][0-9,]*(?:\.[0-9]+)?)([kKmM]?)"
+STACK_LINE = re.compile(r"^\s*(?P<who>[A-Za-z][A-Za-z0-9 ._'\-]*?)\s*:\s*" + MONEY + r"\s*$", re.I)
+GAME_LINE = re.compile(r"^\s*(?:game|blinds?)\s+" + MONEY + r"\s*/\s*" + MONEY + r"(?:\s*[,;]?\s*ante\s*" + MONEY + r")?\s*$", re.I)
+WITH_CARDS = re.compile(r"\bwith\s+("+CARD+r")\s*("+CARD+r")\b", re.I)
+POSITION = re.compile(r"\b(?:UTG[12]?|LJ|HJ|CO|BTN|BUTTON|SB|BB|MP|EP)\b",re.I)
+POT_TOTAL = re.compile(r"\bpot\s*(?:total\s*)?(?:is\s*|now\s*|total\s*|of\s*)?\$?([\d,]+(?:\.\d+)?)\b",re.I)
+
+def _money(number, suffix=''):
+    return float(number.replace(',', '')) * {'':1,'k':1000,'m':1000000}[suffix.lower()]
+
+def extract_metadata(note):
+    result={'small_blind':None,'big_blind':None,'ante':None,'stacks':{},'positions':{},'hole_cards':{},'pot_totals':[], 'warnings':[]}
+    in_stacks=False
+    for line in (note or '').splitlines():
+        line=line.strip()
+        if not line: continue
+        game=GAME_LINE.fullmatch(line)
+        if game:
+            result['small_blind']=_money(game[1],game[2]); result['big_blind']=_money(game[3],game[4])
+            if game[5]: result['ante']=_money(game[5],game[6])
+            in_stacks=False;continue
+        if line.lower() in ('stacks:', 'stacks', 'starting stacks:', 'starting stacks'):
+            in_stacks=True;continue
+        if re.match(r'^(preflop|flop|turn|river)\s*:',line,re.I): in_stacks=False
+        if in_stacks:
+            stack=STACK_LINE.fullmatch(line)
+            if stack:
+                name=stack['who'].strip()
+                result['stacks'][name]=_money(stack[2],stack[3]);
+                pos=POSITION.search(name)
+                if pos: result['positions'][name]=pos[0].upper().replace('BUTTON','BTN')
+                continue
+        for m in POT_TOTAL.finditer(line):
+            result['pot_totals'].append({'source':line,'amount':float(m[1].replace(',',''))})
+        # Associate hole cards only with an explicit actor on that same line.
+        match=WITH_CARDS.search(line)
+        if match:
+            action=ACTION.search(line[:match.start()])
+            if action:
+                actor=action['actor'].strip()
+                result['hole_cards'][actor]=_cards(match[0][5:])
+                pos=POSITION.search(actor)
+                if pos: result['positions'][actor]=pos[0].upper().replace('BUTTON','BTN')
+    return result
+
 def parse_hand(note):
     """Return {'rows', 'validation'}; rows are compatible with existing previews.
 
     Each action has actor, verb, action, amount, street, text. Unknown fragments
     remain notes. No action count includes notes/boards.
     """
-    rows=[]; street='Preflop'; notes=[]; warnings=[]
+    rows=[]; street='Preflop'; notes=[]; warnings=[]; metadata=extract_metadata(note); in_stacks=False
     # Break at sentence boundaries, line breaks and commas outside amounts.
     chunks=re.split(r'[\n;]+',note or '')
     for line in chunks:
         line=line.strip()
         if not line: continue
+        if GAME_LINE.fullmatch(line) or line.lower() in ('stacks:', 'stacks', 'starting stacks:', 'starting stacks'):
+            in_stacks = not bool(GAME_LINE.fullmatch(line))
+            continue
+        if in_stacks and STACK_LINE.fullmatch(line): continue
+        if re.match(r'^(preflop|flop|turn|river)\s*:',line,re.I): in_stacks=False
         line=re.sub(r'\b('+CARD+r')\s+on\s+(turn|river)\b', lambda m: m.group(2)+' '+m.group(1), line, flags=re.I)
         # A single line may contain multiple street markers.
         segments=[]; last=0
@@ -100,7 +151,6 @@ def parse_hand(note):
             # Anything not accounted for (other than common punctuation/pot/card info)
             # stays explicitly flagged as unparsed context, not a made-up action.
             residual=ACTION.sub(' ',action_text)
-            residual=re.sub(r'(?i)\b(?:in\s+)?(?:UTG\d?|LJ|HJ|CO|BTN|Button|SB|BB|MP|EP)\b', ' ', residual)
             residual=re.sub(r'\b(?:with|and|then|pot|total|is|now|to|in|on|the|of|was|turn|river|flop)\b',' ',residual,flags=re.I)
             residual=re.sub(r'[\s.,:$]+','',residual)
             # Metadata-only fragments remain notes but do not masquerade as actions.
@@ -113,7 +163,7 @@ def parse_hand(note):
     if not actions: warnings.append('No verified actions')
     if not any(r['street']!='Preflop' for r in actions): warnings.append('No verified postflop actions')
     # We do not claim that a valid action sequence alone makes a drill ready.
-    return {'rows':rows,'validation':{'verified_actions':len(actions),'unparsed_fragments':len(notes),
+    return {'rows':rows,'metadata':metadata,'validation':{'verified_actions':len(actions),'unparsed_fragments':len(notes),
             'boards':len(boards),'warnings':warnings,'ready_for_automatic_promotion':False}}
 
 

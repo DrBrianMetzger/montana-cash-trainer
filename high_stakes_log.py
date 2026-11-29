@@ -11,7 +11,7 @@ PROMOTED = 'mct_high_stakes_promoted_hands'
 PLAYERS = ('PR0DIGY', 'LLinusLLove', 'Linus Loeliger', 'Garrett Adelstein',
            'Andrew Robl', 'Matt Berkey', 'Biluzin')
 # The parser lives in its own module so capture and promotion use identical rules.
-from high_stakes_parser import parse_hand, preview_rows
+from high_stakes_parser import parse_hand, preview_rows, extract_metadata
 
 POSITIONS = {'UTG', 'UTG1', 'UTG2', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB', 'MP', 'EP'}
 SUITS = {'s': 's', 'h': 'h', 'd': 'd', 'c': 'c', '♠': 's', '♥': 'h', '♦': 'd', '♣': 'c'}
@@ -81,9 +81,12 @@ def build_promoted_hand(record):
     errors = []
     streets = {s: dict(street=s, cards=[], pot_bb=None, actions=[])
                for s in ('preflop', 'flop', 'turn', 'river')}
-    blind = _blind_amount(record.get('shorthand') or '')
+    meta = extract_metadata(record.get('shorthand') or '')
+    blind = meta['big_blind'] or _blind_amount(record.get('shorthand') or '')
     actors, positions = set(), {}
     text = record.get('shorthand') or ''
+    for actor_name, pos in meta['positions'].items():
+        positions[_hero_actor(re.sub(r'(?i)\s+(?:UTG[12]?|LJ|HJ|CO|BTN|BUTTON|SB|BB|MP|EP)$', '', actor_name).strip(), player)] = pos
     for pos in POSITIONS:
         # Only explicit positions are assigned, not inferred from action order.
         for match in re.finditer(r'(?i)\b([A-Za-z][\w .-]{0,40}?)\s+in\s+'+pos+r'\b', text):
@@ -119,7 +122,8 @@ def build_promoted_hand(record):
     if any('note' in r and (r.get('street'), r.get('note')) not in action_sources
            and re.search(r'\b(?:bets?|raises?|calls?|checks?|folds?|opens?|jams?|shoves?|3-bets?)\b', r['note'], re.I) for r in rows):
         errors.append('Unparsed text appears to contain poker actions; correct the transcription before promotion.')
-    shown = cards(record.get('shown_cards') or '')
+    revealed_by_player = {_hero_actor(name, player): cards(raw) for name, raw in meta['hole_cards'].items()}
+    shown = cards(record.get('shown_cards') or '') or revealed_by_player.get(player, [])
     if not shown:
         # Accept explicit 'with AsQd' in original shorthand, not an inferred holding.
         for m in re.finditer(r'(?i)\b(?:'+re.escape(player.split()[0])+r')\b[^\n.]*?\bwith\s+((?:(?:10|[2-9TJQKA])[shdc♠♥♦♣]\s*){2})', text):
@@ -127,10 +131,12 @@ def build_promoted_hand(record):
             break
     if shown and len(shown) != 2:
         errors.append('Hero hole cards must contain exactly two cards.')
-    seats = [dict(player=a, position=positions.get(a) or ('BTN' if a.lower() == 'button' else a.upper() if a.upper() in POSITIONS else None), stack_bb=None) for a in sorted(actors)]
+    stacks = {_hero_actor(re.sub(r'(?i)\s+(?:UTG[12]?|LJ|HJ|CO|BTN|BUTTON|SB|BB|MP|EP)$', '', name).strip(), player): amount for name, amount in meta['stacks'].items()}
+    seats = [dict(player=a, position=positions.get(a) or ('BTN' if a.lower() == 'button' else a.upper() if a.upper() in POSITIONS else None), stack_bb=(stacks[a] / blind if blind and a in stacks else None)) for a in sorted(actors)]
+    effective = {opponent: min(stacks[player], stacks[opponent]) / blind for opponent in actors if opponent != player and player in stacks and opponent in stacks and blind}
     hand = dict(id='obs-'+str(record['id']), drill_players=[player], seats=seats,
-                shown_cards={player: shown} if shown else {},
-                effective_stack_bb_by_postflop_opponent={player: {}}, streets=active,
+                shown_cards={**{a: cs for a, cs in revealed_by_player.items() if len(cs) == 2}, **({player: shown} if shown else {})},
+                effective_stack_bb_by_postflop_opponent={player: effective}, streets=active,
                 source_urls=[record['source_url']] if record.get('source_url') else [],
                 observation_id=str(record['id']))
     return hand, errors
@@ -217,6 +223,9 @@ def render_saved(store):
                     value=record.get('shorthand') or '', height=230,
                     key='hs_correct_'+str(record['id']))
                 st.markdown('**Re-parsed action sequence**')
+                meta = extract_metadata(corrected)
+                st.caption('Blinds: ' + str(meta['small_blind']) + '/' + str(meta['big_blind']) + ' · Ante: ' + str(meta['ante']))
+                st.caption('Stacks: ' + str(meta['stacks']) + ' · Hole cards: ' + str(meta['hole_cards']))
                 show_preview(preview_rows(corrected))
                 show_validation(corrected)
                 acknowledged = st.checkbox(
@@ -230,7 +239,7 @@ def render_saved(store):
                     st.error('Not ready for a drill: ' + '; '.join(errors))
                 else:
                     n = sum(len(s['actions']) for s in hand['streets'])
-                    st.info(f'{n} parsed actions. Missing stack and pot values remain unknown.')
+                    st.info(f'{n} parsed actions. Explicit stacks and revealed cards are retained; missing values remain unknown.')
                 if st.button('Promote verified hand to training',
                              disabled=bool(errors) or not acknowledged,
                              key='hs_promote_'+str(record['id'])):
