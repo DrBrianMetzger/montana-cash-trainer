@@ -5,6 +5,7 @@ from pathlib import Path
 import streamlit as st
 from training_db import TrainingDB, uid, now
 from leak_exploit_finder import render_leak_exploit_finder
+from handlogger import render_handlogger
 from personas import DEFAULTS, default_profile, validate_profile, POSITIONS, RANGE_TYPES
 from game_engine import Game
 from table_ui import render_table
@@ -50,7 +51,7 @@ if not st.session_state.get('pb_db_loaded'):
 
 st.title('♠ Montana Cash Game Trainer')
 st.caption('Version 1.8 · adaptive drills, Helena course, visual table, Pluribus and solver explorer')
-sections=['Mastery & Hand Histories','Montana Practice Table','MCT Poker Simulation Lab','Cash Game Lessons','Helena Cash Lab','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','High Stakes Decision Lab','GTO+ Strategy Library','Opponent Lab — coming next','LeakExploitFinder 1.1','Study Academy — coming later']
+sections=['HandLogger','LeakExploitFinder 1.1','Helena Cash Lab','Pluribus Decision Lab','High Stakes Decision Lab','Montana Practice Table','MCT Poker Simulation Lab','Adaptive Drills','GTO+ Strategy Library','Mastery & Hand Histories','Cash Game Lessons','Pluribus Dashboard','Opponent Lab — coming next','Study Academy — coming later']
 with st.sidebar:
     st.header('Training rooms')
     page=st.radio('Navigate',sections,key='navigation')
@@ -78,7 +79,9 @@ with st.sidebar:
             st.success(f'Merged {count} records; reload to refresh predictions.')
         except (ValueError,TypeError,KeyError,json.JSONDecodeError) as exc: st.error(str(exc))
 
-if page=='Mastery & Hand Histories':
+if page=='HandLogger':
+    render_handlogger()
+elif page=='Mastery & Hand Histories':
     render_mastery_dashboard()
 elif page=='MCT Poker Simulation Lab':
     render_simulation_lab()

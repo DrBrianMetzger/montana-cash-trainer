@@ -1,17 +1,51 @@
-MCT LeakExploitFinder 1.1 — POPULATION DASHBOARD MERGE
+MCT HandLogger Rev 1.0 — installation
+=====================================
 
-This release MERGES the original Population Comparison Dashboard into the first tab of the existing Leak Finder. It preserves the 2009 historical dataset (including table-size splits), reported Pluribus HUD references, Helena/modern optional CSV inputs, comparison charts, and data-quality notes. All existing 1.0 tabs remain.
+WHAT IS INCLUDED
+- handlogger.py: standalone Streamlit module, nine seats, 4 room/source options,
+  room-prioritized player registry, new player creation, typed shorthand parser,
+  hand review/save, JSON backup/export.
+- app.py: updated copy of the last MCT app.py found in the LeakExploitFinder 1.1
+  package, with HandLogger first and LeakExploitFinder second, CASH LABS grouping.
+- test_handlogger.py: basic automated tests.
 
-GITHUB INSTALL (browser):
-1. Open the ROOT of your MCT repository (where app.py is).
-2. Upload/replace app.py, leak_exploit_finder.py and population_dashboard.py from this ZIP.
-3. Open the data/ folder in GitHub; upload/replace the three included files: historical_pool_stats.csv, pluribus_hud_reference.csv, validation_report.json.
-4. Commit changes. Wait for Streamlit to redeploy.
-5. Select LeakExploitFinder 1.1 -> Population Benchmarks. Select 8-handed. Check VPIP 19.9%, PFR 9.0%, 139,728 player-hand observations.
-6. Confirm the four other tabs continue working.
+IMPORTANT BEFORE UPLOADING
+The bundled app.py was reconstructed from the MCT LeakExploitFinder 1.1 package
+available in this project workspace. If your GitHub app.py has changed since then,
+DO NOT overwrite it. Instead use the integration instructions below.
 
-Do NOT upload the ZIP itself. Do NOT delete other app files. No dependency or Supabase schema changes.
+SAFEST GITHUB INTEGRATION (recommended)
+1. Open your MCT GitHub repository.
+2. Click Add file > Upload files; upload ONLY handlogger.py to repository root.
+3. Open your current app.py in GitHub and click Edit (pencil).
+4. Add near other imports:
+      from handlogger import render_handlogger
+5. Put 'HandLogger' first and 'LeakExploitFinder 1.1' second in the existing
+   sections/navigation list; group existing labs as desired.
+6. Add this branch BEFORE all existing page branches:
+      if page == 'HandLogger':
+          render_handlogger()
+      elif page == 'Mastery & Hand Histories':
+          ...  # preserve existing body
+   Replace existing first `if page == ...` with `elif` as shown.
+7. Commit changes; Streamlit will redeploy automatically.
+8. Open HandLogger; create a test player, assign a seat, parse and save a hand.
+9. Download JSON backup before exiting or relying on stored hands.
 
-DATA INTEGRITY: 2009 figures are calculated historical online population stats, NOT Helena live frequencies or optimal strategy. Pluribus HUD reference is community-reported, not recomputed from Pluribus hands. Missing three-bet and c-bet values remain blank. High-stakes player statistics are NOT silently invented or linked in this release. Manual CSV inputs are optional and session-scoped.
+DATA STORAGE / INTEGRATION LIMITATION
+HandLogger Rev 1.0 stores to data/handlogger.sqlite3. This is NOT durable on
+Streamlit Community Cloud: restarts/redeploys can lose the database. JSON export
+is available. This release DOES NOT yet write to existing Supabase tables and
+DOES NOT yet automatically update LeakExploitFinder. It creates structured hand
+records suitable for the subsequent integration. Do not rely on the demo as your
+sole long-term hand archive until persistent Supabase sync is implemented.
 
-Existing repository may contain newer app.py changes: compare before replacing. This package uses the app.py from the installed LeakExploitFinder 1.0 package.
+PARSER LIMITATIONS
+The parser is conservative and requires explicit player names for reliable
+attribution. It supports common action verbs and flop/turn/river card strings,
+but it is not a full betting-state solver. It does not yet infer 3-bets from a
+plain 'raised' statement or infer all missing positions from a single LJ anchor
+without an explicit dealer button. Check the preview before saving.
+
+RUN TESTS
+    python -m unittest test_handlogger.py
