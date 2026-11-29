@@ -1,0 +1,14 @@
+metric,context,value_pct,source_status,source_note
+VPIP,overall,27,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+PFR,overall,18,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+RFI,UTG,18,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+RFI,CO,31,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+RFI,BTN,42,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+RFI,SB,33,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+3bet,SB_vs_BTN,11.5,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+3bet,BB_vs_BTN,10.8,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+flop_cbet,overall,49,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+flop_cbet,IP,56,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+flop_cbet,OOP,31,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+fold_to_flop_cbet,IP,34,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation
+fold_to_flop_cbet,OOP,49,community_reported,2019 Poker Academie forum PT4 analysis cited in conversation

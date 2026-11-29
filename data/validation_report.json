@@ -1,0 +1,18 @@
+{
+  "source": "2009 online hand history, not Helena live",
+  "hands_processed": 100000,
+  "quality": {
+    "parsed": 99184,
+    "bad_blinds": 816
+  },
+  "generated_utc": "2026-11-28T19:43:51.720743+00:00",
+  "status": "Phase 1 descriptive metrics; advanced opportunity stats intentionally withheld",
+  "notes": [
+    "Blinds are excluded from VPIP. Preflop raise counts toward VPIP and PFR.",
+    "PHH cc is interpreted as call only when amount-to-call > 0.",
+    "No inference of hole cards, EV, win rate, or modern pool tendencies.",
+    "3-bet/c-bet/check-raise require validated replay of raises, all-ins, and opportunities.",
+    "BB label is inferred from blind postings, not externally verified.",
+    "Historical sampling is not globally random. Player-hand observations are correlated."
+  ]
+}
