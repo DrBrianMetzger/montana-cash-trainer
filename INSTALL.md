@@ -1,24 +1,38 @@
-# MCT Population Comparison Dashboard — install in GitHub browser
+# MCT parser patch — safe first stage
 
-1. Open `DrBrianMetzger/montana-cash-trainer` on GitHub, branch `main`.
-2. Upload **population_dashboard.py** to the repository root (alongside `app.py`).
-3. Upload the three included files to the repository's **data/** folder: `historical_pool_stats.csv`, `validation_report.json`, and `pluribus_hud_reference.csv`. Do not upload the ZIP itself into the repository.
-4. Open the current **app.py** on GitHub and click the pencil (Edit).
-5. Add this import near the other imports:
+Upload `high_stakes_parser.py` to the **repository root** of `DrBrianMetzger/montana-cash-trainer` on `main`. Optionally upload `test_high_stakes_parser.py` to the root to retain regression tests.
 
-```python
-from population_dashboard import render_population_dashboard
-```
+This module is standalone and **does not modify the existing app** until wired in. It has no Supabase dependencies or schema changes.
 
-6. Locate the `sections=[...]` navigation list. Add `'Population Comparison Dashboard'` as an item in that list (e.g., immediately after `'Pluribus Dashboard'`).
-7. Locate the navigation chain with `elif page=='Pluribus Dashboard':`. Add this branch before the `High Stakes Decision Lab` branch:
+## Integration into the current high_stakes_log.py
+
+Because the exact latest `main` version could not be fetched, do **not** replace the entire current file with an older version. Instead, add:
 
 ```python
-elif page=='Population Comparison Dashboard':
-    render_population_dashboard()
+from high_stakes_parser import parse_hand
 ```
 
-8. Click **Commit changes**. Streamlit Community Cloud will redeploy automatically from GitHub.
-9. Open the app, select **Population Comparison Dashboard**, and confirm 8-handed VPIP = 19.9%, PFR = 9.0%, and 139,728 player-hand observations.
+Inside the `render_log` function, replace the existing `rows = preview_rows(note)` with:
 
-**No new pip packages, Supabase tables, secrets, or GitHub Actions are needed.** Existing app modules remain unchanged except for the two small navigation additions. Uploaded Helena/modern CSV files are per-session inputs; they are not yet persisted to Supabase. The included Pluribus reference numbers are community-reported and should not be represented as raw-hand calculations.
+```python
+parsed_result = parse_hand(note)
+rows = parsed_result['rows']
+validation = parsed_result['validation']
+```
+
+Immediately after the formatted preview, add:
+
+```python
+st.caption(f"Verified actions: {validation['verified_actions']} · "
+           f"Unparsed/context fragments: {validation['unparsed_fragments']}")
+for warning in validation['warnings']:
+    st.warning(warning)
+```
+
+Keep the existing save operation and the original `shorthand` field unchanged. Do not automatically promote observations from the parser's output.
+
+For previously saved observations, in the saved-observations rendering path, calculate `parsed_result = parse_hand(record['shorthand'])` and display `parsed_result['rows']` **without overwriting** `record['parsed']`. The old database rows remain intact and can be reviewed before a separate explicit update/promotion.
+
+## Important next integration
+
+The existing `Review & promote to training` handler must be inspected before replacing it. It should use verified action rows, never the total number of preview rows, and should require explicit user confirmation of unparsed fragments, hole cards and action order. This standalone module intentionally always sets `ready_for_automatic_promotion=False`.
