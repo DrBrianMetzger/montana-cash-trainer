@@ -1,4 +1,4 @@
-"""Milestone 3A Streamlit full-hand cash simulation, isolated from existing labs."""
+"""Milestone 3C.1 Streamlit full-hand cash simulation, isolated from existing labs."""
 import json
 import streamlit as st
 from simulation_3a_engine import Game, CAP
@@ -15,10 +15,13 @@ def _show_table(g):
             st.write(f'{"Main" if idx==0 else "Side"} pot ${pot["amount"]}: '+', '.join(g.players[i].name for i in pot['winners']))
     with st.expander('Hand action history',expanded=True):
         st.text('\n'.join(g.log[-35:]))
+    with st.expander('Why the bots acted (provisional model)', expanded=False):
+        for event in g.bot_rule_events[-30:]:
+            st.write(f"{event['player']} · {event['street']} · {event['action']}" + (f" ${event['target']}" if event.get('target') is not None else '') + f" — {event['reason']} [{event['rule']}]")
 
 def render_simulation_3a():
-    st.header('♠ Simulation Lab · Milestone 3A')
-    st.caption('Full-hand Helena cash play · assumed opponent models · session-local statistics')
+    st.header('♠ Simulation Lab · Milestone 3C.1')
+    st.caption('Full-hand Helena cash play · named assumption-based opponent models · session-local statistics · Helena behavioral bots')
     st.warning('Research prototype: opponent policies are illustrative; rake is set to $0 until house rules are confirmed. Pot-cap behavior and short-all-in handling require validation against dealer rulings before relying on profit figures.')
     key='mct_sim_3a_game'
     if key not in st.session_state:st.session_state[key]=None
@@ -64,7 +67,7 @@ def render_simulation_3a():
     b.metric('VPIP',f'{sum(r["hero_vpip"] for r in records)/n:.1%}' if n else '—')
     c.metric('PFR',f'{sum(r["hero_pfr"] for r in records)/n:.1%}' if n else '—')
     d.metric('Net $ (unraked)',f'${sum(r["hero_won"]-r["hero_contributed"] for r in records):+}')
-    st.caption('HUD uses completed dealt hands. Session-local only in 3A; 3B will add Supabase persistence and expanded opportunity-based statistics.')
+    st.caption('HUD uses completed dealt hands. Session-local only in 3A; future release may add Supabase persistence and expanded opportunity-based statistics.')
     if records:
         st.download_button('Export hand histories (JSON)',json.dumps(records,indent=2),file_name='mct_3a_hands.json',mime='application/json',key='m3a_export')
     if st.button('End session / change lineup',key='m3a_reset'):

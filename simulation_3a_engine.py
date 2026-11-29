@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from collections import Counter
 import random
-from helena_rules import decide_helena_rule, decide_helena_h03, DEFAULT_ASSUMPTIONS
+from helena_rules import DEFAULT_ASSUMPTIONS
+from helena_bots import PROFILES, DecisionContext, decide
 
 CAP=800
 RANKS='23456789TJQKA'
@@ -51,8 +52,8 @@ class Game:
         stacks=stacks or [200,50,80,100,120,200,200,400]
         if not 4<=len(stacks)<=9:raise ValueError('4–9 players')
         self.rng=random.Random(seed)
-        profiles=['hero','short','loose','loose','passive','baseline','tight','aggressive','baseline']
-        self.players=[Player('YOU' if i==0 else f'Helena {i}',int(v),profiles[i]) for i,v in enumerate(stacks)]
+        profiles=['hero','trevor','iggy','steve','jen17','alex','passive','short','aggressive']
+        self.players=[Player('YOU' if i==0 else PROFILES[profiles[i]].display_name,int(v),profiles[i]) for i,v in enumerate(stacks)]
         self.button=-1;self.hand_no=0;self.completed=[];self.log=[];self.rake=0
         self.helena_assumptions=DEFAULT_ASSUMPTIONS;self.bot_rule_events=[]
         self.new_hand()
@@ -210,51 +211,55 @@ class Game:
                                'hero_contributed':self.players[0].total,'gross_pot':self.pot,
                                'board':list(self.board),'pots':list(self.pots),'actions':list(self.log),
                                'bot_rule_events':list(self.bot_rule_events),
-                               'bot_assumptions':{'H01':0.75,'H01_max_pot_fraction':0.75,'H02':0.75,'H03_check':0.90,'H03_fold':0.90,'source':'provisional assumptions; not measured'}})
+                               'bot_assumptions':{'source':'3C.1 opponent policies are provisional; not measured Helena frequencies'}})
+
+    def _position(self, i):
+        if i == self.sb: return 'SB'
+        if i == self.bb: return 'BB'
+        if i == self.button: return 'BTN'
+        order = [(self.bb + k) % len(self.players) for k in range(1, len(self.players)-2)]
+        order = [j for j in order if self.players[j].dealt]
+        if i not in order: return 'HJ'
+        return (['UTG','UTG+1','LJ','HJ','CO'][-len(order):] if len(order)<=5 else ['UTG']*len(order))[order.index(i)]
 
     def bot_step(self):
+        """Call 3C.1 policy; retain 3A as the sole authority for legal actions and chips."""
         i=self.turn
         if i==0 or self.finished:return
-        p=self.players[i];due=self.due(i)
-        # Illustrative opponent policy, NOT empirically estimated Helena frequencies.
-        ranks=sorted((RANKS.index(c[0])+2 for c in p.hole),reverse=True)
-        strength=(ranks[0]+ranks[1])/2+(12 if ranks[0]==ranks[1] else 0)+(2 if p.hole[0][1]==p.hole[1][1] else 0)
-        if self.street!='Preflop' and len(self.board)>=3:
-            board_ranks=[c[0] for c in self.board]
-            strength+=10 if any(c[0] in board_ranks for c in p.hole) else 0
-        threshold={'short':9,'loose':8,'passive':9,'baseline':11,'tight':15,'aggressive':10}.get(p.profile,11)
-        h03_action, h03_id = decide_helena_h03(
-            p.hole, self.board, self.street, due, self.rng, self.helena_assumptions)
-        if h03_id:
-            if h03_action == 'Bluff':
-                ceiling = self.max_target(i)
-                minimum = max(self.current_bet + self.last_full_raise, p.street_paid + 2)
-                if 'Bet' in self.legal(i) and ceiling >= minimum:
-                    target = min(ceiling, max(minimum, self.pot // 3))
-                    self.bot_rule_events.append({'hand':self.hand_no,'player':p.name,
-                        'street':self.street,'rule':'H03','to_call':due,
-                        'pot_before_call':self.pot,'action':'Bet','target':target})
-                    self.act(i,'Bet',target)
-                    return
-                h03_action = 'Check'
-            self.bot_rule_events.append({'hand':self.hand_no,'player':p.name,
-                'street':self.street,'rule':'H03','to_call':due,
-                'pot_before_call':self.pot,'action':h03_action})
-            self.act(i,h03_action)
-            return
-        if due:
-            rule_action, rule_id = decide_helena_rule(
-                p.hole, self.board, self.street, due, self.pot,
-                self.rng, self.helena_assumptions)
-            if rule_id:
-                self.bot_rule_events.append({'hand':self.hand_no,'player':p.name,
-                    'street':self.street,'rule':rule_id,'to_call':due,
-                    'pot_before_call':self.pot,'action':rule_action or 'fallback'})
-            action = rule_action or ('Call' if strength>=threshold or
-                (p.profile=='loose' and self.rng.random()<.35) else 'Fold')
-        else:action='Check'
-        if action not in self.legal(i):action=self.legal(i)[0]
-        self.act(i,action)
+        p=self.players[i]
+        legal=self.legal(i)
+        if not legal:return
+        due=self.effective_call(i)
+        max_target=self.max_target(i)
+        minimum=max(self.current_bet+self.last_full_raise,p.street_paid+1)
+        can_aggress=('Raise' in legal or 'Bet' in legal) and max_target>self.current_bet
+        ctx=DecisionContext(
+            hole=tuple(p.hole),board=tuple(self.board),position=self._position(i),
+            pot=self.pot,to_call=due,stack=p.stack,
+            effective_stack=min([p.stack]+[q.stack for j,q in enumerate(self.players) if j!=i and j in self.live()]),
+            min_raise_to=float(minimum) if can_aggress else None,
+            current_street_bet=float(p.street_paid),
+            legal_actions=tuple(a.lower() for a in legal),
+            opponents=len(self.live())-1,
+            preflop_limpers=sum(1 for j,q in enumerate(self.players) if j!=i and q.vpip and not q.pfr) if self.street=='Preflop' else 0,
+            pot_cap=CAP)
+        decision=decide(PROFILES[p.profile],ctx,self.rng)
+        action=decision.action.capitalize()
+        target=None
+        if action in ('Raise','Bet'):
+            proposed=int(round(decision.amount or minimum))
+            target=min(max_target,max(minimum,proposed))
+            if target<=self.current_bet:
+                action='Call' if 'Call' in legal else 'Check'
+                target=None
+        if action not in legal:
+            action='Call' if 'Call' in legal else 'Check' if 'Check' in legal else 'Fold'
+            target=None
+        self.bot_rule_events.append({'hand':self.hand_no,'player':p.name,
+            'street':self.street,'rule':decision.rule,'action':action,
+            'target':target,'reason':decision.reason,'assumed_policy':True,
+            'to_call':due,'pot_before_action':self.pot})
+        self.act(i,action,target)
 
     def auto_to_hero(self):
         for _ in range(500):
