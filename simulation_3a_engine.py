@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from collections import Counter
 import random
+from helena_rules import decide_helena_rule, decide_helena_h03, DEFAULT_ASSUMPTIONS
 
 CAP=800
 RANKS='23456789TJQKA'
@@ -53,13 +54,14 @@ class Game:
         profiles=['hero','short','loose','loose','passive','baseline','tight','aggressive','baseline']
         self.players=[Player('YOU' if i==0 else f'Helena {i}',int(v),profiles[i]) for i,v in enumerate(stacks)]
         self.button=-1;self.hand_no=0;self.completed=[];self.log=[];self.rake=0
+        self.helena_assumptions=DEFAULT_ASSUMPTIONS;self.bot_rule_events=[]
         self.new_hand()
 
     def new_hand(self):
         if self.hand_no and not self.finished:raise ValueError('Finish the current hand first')
         self.hand_no+=1;self.button=(self.button+1)%len(self.players)
         self.deck=[r+s for r in RANKS for s in SUITS];self.rng.shuffle(self.deck)
-        self.board=[];self.street='Preflop';self.finished=False;self.winnings={};self.log=[]
+        self.board=[];self.street='Preflop';self.finished=False;self.winnings={};self.log=[];self.bot_rule_events=[]
         self.current_bet=2;self.last_full_raise=2;self.pot=0
         for p in self.players:
             p.hole=[self.deck.pop(),self.deck.pop()] if p.stack else []
@@ -206,7 +208,9 @@ class Game:
         self.completed.append({'hand':self.hand_no,'hero_vpip':self.players[0].vpip,'hero_pfr':self.players[0].pfr,
                                'hero_dealt':self.players[0].dealt,'hero_won':payout[0],
                                'hero_contributed':self.players[0].total,'gross_pot':self.pot,
-                               'board':list(self.board),'pots':list(self.pots),'actions':list(self.log)})
+                               'board':list(self.board),'pots':list(self.pots),'actions':list(self.log),
+                               'bot_rule_events':list(self.bot_rule_events),
+                               'bot_assumptions':{'H01':0.75,'H01_max_pot_fraction':0.75,'H02':0.75,'H03_check':0.90,'H03_fold':0.90,'source':'provisional assumptions; not measured'}})
 
     def bot_step(self):
         i=self.turn
@@ -219,8 +223,35 @@ class Game:
             board_ranks=[c[0] for c in self.board]
             strength+=10 if any(c[0] in board_ranks for c in p.hole) else 0
         threshold={'short':9,'loose':8,'passive':9,'baseline':11,'tight':15,'aggressive':10}.get(p.profile,11)
+        h03_action, h03_id = decide_helena_h03(
+            p.hole, self.board, self.street, due, self.rng, self.helena_assumptions)
+        if h03_id:
+            if h03_action == 'Bluff':
+                ceiling = self.max_target(i)
+                minimum = max(self.current_bet + self.last_full_raise, p.street_paid + 2)
+                if 'Bet' in self.legal(i) and ceiling >= minimum:
+                    target = min(ceiling, max(minimum, self.pot // 3))
+                    self.bot_rule_events.append({'hand':self.hand_no,'player':p.name,
+                        'street':self.street,'rule':'H03','to_call':due,
+                        'pot_before_call':self.pot,'action':'Bet','target':target})
+                    self.act(i,'Bet',target)
+                    return
+                h03_action = 'Check'
+            self.bot_rule_events.append({'hand':self.hand_no,'player':p.name,
+                'street':self.street,'rule':'H03','to_call':due,
+                'pot_before_call':self.pot,'action':h03_action})
+            self.act(i,h03_action)
+            return
         if due:
-            action='Call' if strength>=threshold or (p.profile=='loose' and self.rng.random()<.35) else 'Fold'
+            rule_action, rule_id = decide_helena_rule(
+                p.hole, self.board, self.street, due, self.pot,
+                self.rng, self.helena_assumptions)
+            if rule_id:
+                self.bot_rule_events.append({'hand':self.hand_no,'player':p.name,
+                    'street':self.street,'rule':rule_id,'to_call':due,
+                    'pot_before_call':self.pot,'action':rule_action or 'fallback'})
+            action = rule_action or ('Call' if strength>=threshold or
+                (p.profile=='loose' and self.rng.random()<.35) else 'Fold')
         else:action='Check'
         if action not in self.legal(i):action=self.legal(i)[0]
         self.act(i,action)
