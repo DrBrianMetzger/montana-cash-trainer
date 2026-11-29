@@ -6,6 +6,7 @@ from training_db import TrainingDB, uid, now
 from personas import DEFAULTS, default_profile, validate_profile, POSITIONS, RANGE_TYPES
 from game_engine import Game
 from table_ui import render_table
+from simulation_lab import render_simulation_lab
 from table_experience import render_practice_shell
 from cash_lessons import render_cash_lessons
 from helena_course import render_helena_course
@@ -47,7 +48,7 @@ if not st.session_state.get('pb_db_loaded'):
 
 st.title('♠ Montana Cash Game Trainer')
 st.caption('Version 1.8 · adaptive drills, Helena course, visual table, Pluribus and solver explorer')
-sections=['Mastery & Hand Histories','Montana Practice Table','Cash Game Lessons','Helena Cash Lab','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','High Stakes Decision Lab','GTO+ Strategy Library','Opponent Lab — coming next','Leak Finder — coming next','Study Academy — coming later']
+sections=['Mastery & Hand Histories','Montana Practice Table','MCT Poker Simulation Lab','Cash Game Lessons','Helena Cash Lab','Adaptive Drills','Pluribus Decision Lab','Pluribus Dashboard','High Stakes Decision Lab','GTO+ Strategy Library','Opponent Lab — coming next','Leak Finder — coming next','Study Academy — coming later']
 with st.sidebar:
     st.header('Training rooms')
     page=st.radio('Navigate',sections,key='navigation')
@@ -77,6 +78,8 @@ with st.sidebar:
 
 if page=='Mastery & Hand Histories':
     render_mastery_dashboard()
+elif page=='MCT Poker Simulation Lab':
+    render_simulation_lab()
 elif page=='Montana Practice Table':
     render_practice_shell(db, render_table)
     if st.checkbox('Show legacy heads-up engine (developer testing)', value=False):
