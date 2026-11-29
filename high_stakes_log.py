@@ -155,6 +155,65 @@ def build_promoted_hand(record):
     return hand, errors
 
 
+
+def merge_verified_hand(existing, replacement):
+    """Preserve verified fields absent from a repaired transcription.
+
+    Explicit values in replacement win. Unknown values never overwrite known
+    values, and effective stacks are recomputed from the merged seat stacks.
+    """
+    from copy import deepcopy
+    merged = deepcopy(replacement)
+    old_seats = {seat.get('player'): seat for seat in existing.get('seats', [])}
+    for seat in merged.get('seats', []):
+        old = old_seats.get(seat.get('player'), {})
+        for field in ('stack_bb', 'position'):
+            if seat.get(field) is None and old.get(field) is not None:
+                seat[field] = old[field]
+    for field in ('small_blind', 'big_blind', 'ante'):
+        if merged.get(field) is None and existing.get(field) is not None:
+            merged[field] = existing[field]
+    shown = dict(existing.get('shown_cards') or {})
+    shown.update(merged.get('shown_cards') or {})
+    merged['shown_cards'] = shown
+    for new_street in merged.get('streets', []):
+        old_street = next((s for s in existing.get('streets', [])
+                           if s.get('street') == new_street.get('street')), {})
+        if not new_street.get('cards') and old_street.get('cards'):
+            new_street['cards'] = deepcopy(old_street['cards'])
+        if new_street.get('pot_bb') is None and old_street.get('pot_bb') is not None:
+            new_street['pot_bb'] = old_street['pot_bb']
+    seats = {seat.get('player'): seat for seat in merged.get('seats', [])}
+    for hero in merged.get('drill_players', []):
+        hero_stack = (seats.get(hero) or {}).get('stack_bb')
+        effective = {}
+        if hero_stack is not None:
+            for name, seat in seats.items():
+                other_stack = seat.get('stack_bb')
+                if name != hero and other_stack is not None:
+                    effective[name] = min(hero_stack, other_stack)
+        merged.setdefault('effective_stack_bb_by_postflop_opponent', {})[hero] = effective
+    return merged
+
+
+def verify_repair_preserves_data(existing, merged):
+    """Block destructive repairs even when the new transcription parses."""
+    issues = []
+    old_seats = {s.get('player'): s for s in existing.get('seats', [])}
+    new_seats = {s.get('player'): s for s in merged.get('seats', [])}
+    for name, old in old_seats.items():
+        new = new_seats.get(name)
+        if new is None:
+            issues.append(f'Previously recorded player {name} is missing.')
+            continue
+        if old.get('stack_bb') is not None and new.get('stack_bb') is None:
+            issues.append(f'Previously recorded stack for {name} would be lost.')
+    for hero in merged.get('drill_players', []):
+        if (merged.get('effective_stack_bb_by_postflop_opponent') or {}).get(hero) == {}:
+            issues.append('Effective stack is unknown: enter both player stacks before updating.')
+    return issues
+
+
 def render_log(store, players):
     player = st.selectbox('Player', list(dict.fromkeys((*PLAYERS, *sorted(players), 'Other player'))), key='hs_log_player')
     alias = st.text_input('Player name or alias', key='hs_log_alias') if player == 'Other player' else player
@@ -235,6 +294,8 @@ def render_saved(store):
                                               height=240, key='hs_repair_text_'+str(record['id']))
                     proposed = dict(record, shorthand=correction)
                     replacement, issues = build_promoted_hand(proposed)
+                    replacement = merge_verified_hand(existing, replacement)
+                    issues.extend(verify_repair_preserves_data(existing, replacement))
                     if issues:
                         st.error('; '.join(issues))
                     else:
