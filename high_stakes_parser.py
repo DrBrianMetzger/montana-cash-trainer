@@ -43,16 +43,24 @@ POT_TOTAL = re.compile(r"\bpot\s*(?:total\s*)?(?:is\s*|now\s*|total\s*|of\s*)?\$
 def _money(number, suffix=''):
     return float(number.replace(',', '')) * {'':1,'k':1000,'m':1000000}[suffix.lower()]
 
+# Accept both "Game: 100/200, ante 200" and "game 100 200 200 ante".
+GAME_WORDS = re.compile(r"^\s*(?:game|blinds?)\s*:?\s*(\d[\d,]*)\s*(?:/|\s+)\s*(\d[\d,]*)(?:\s*(?:/|,|\s+)\s*(?:ante\s*)?(\d[\d,]*)\s*(?:ante)?)?\s*$", re.I)
+
+def _game_values(line):
+    m = GAME_WORDS.fullmatch(line)
+    if not m:
+        return None
+    return tuple(float(x.replace(',', '')) if x is not None else None for x in m.groups())
+
 def extract_metadata(note):
     result={'small_blind':None,'big_blind':None,'ante':None,'stacks':{},'positions':{},'hole_cards':{},'pot_totals':[], 'warnings':[]}
     in_stacks=False
     for line in (note or '').splitlines():
         line=line.strip()
         if not line: continue
-        game=GAME_LINE.fullmatch(line)
+        game=_game_values(line)
         if game:
-            result['small_blind']=_money(game[1],game[2]); result['big_blind']=_money(game[3],game[4])
-            if game[5]: result['ante']=_money(game[5],game[6])
+            result['small_blind'], result['big_blind'], result['ante'] = game
             in_stacks=False;continue
         if line.lower() in ('stacks:', 'stacks', 'starting stacks:', 'starting stacks'):
             in_stacks=True;continue
@@ -90,8 +98,8 @@ def parse_hand(note):
     for line in chunks:
         line=line.strip()
         if not line: continue
-        if GAME_LINE.fullmatch(line) or line.lower() in ('stacks:', 'stacks', 'starting stacks:', 'starting stacks'):
-            in_stacks = not bool(GAME_LINE.fullmatch(line))
+        if _game_values(line) or line.lower() in ('stacks:', 'stacks', 'starting stacks:', 'starting stacks'):
+            in_stacks = not bool(_game_values(line))
             continue
         if in_stacks and STACK_LINE.fullmatch(line): continue
         if re.match(r'^(preflop|flop|turn|river)\s*:',line,re.I): in_stacks=False

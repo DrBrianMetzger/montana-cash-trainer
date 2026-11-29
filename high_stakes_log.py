@@ -74,6 +74,13 @@ def _bb_amount(raw, blind):
         return None
 
 
+def _canonical_actor(name, player):
+    """Normalize named player + position without changing positional-only actors."""
+    name = re.sub(r'(?i)\s+in\s+(?:UTG[12]?|LJ|HJ|CO|BTN|BUTTON|SB|BB|MP|EP)$', '', name).strip()
+    name = re.sub(r'(?i)\s+(?:UTG[12]?|LJ|HJ|CO|BTN|BUTTON|SB|BB|MP|EP)$', '', name).strip() if name.upper() not in POSITIONS else name
+    return _hero_actor(name, player)
+
+
 def build_promoted_hand(record):
     """Return (hand, errors). Unknown information stays null; no invented seats or stacks."""
     player = record['player']
@@ -86,7 +93,7 @@ def build_promoted_hand(record):
     actors, positions = set(), {}
     text = record.get('shorthand') or ''
     for actor_name, pos in meta['positions'].items():
-        positions[_hero_actor(re.sub(r'(?i)\s+(?:UTG[12]?|LJ|HJ|CO|BTN|BUTTON|SB|BB|MP|EP)$', '', actor_name).strip(), player)] = pos
+        positions[_canonical_actor(actor_name, player)] = pos
     for pos in POSITIONS:
         # Only explicit positions are assigned, not inferred from action order.
         for match in re.finditer(r'(?i)\b([A-Za-z][\w .-]{0,40}?)\s+in\s+'+pos+r'\b', text):
@@ -97,7 +104,7 @@ def build_promoted_hand(record):
             streets[street]['cards'] = cards(row['board'])
         if 'actor' not in row:
             continue
-        actor = _hero_actor(row['actor'], player)
+        actor = _canonical_actor(row['actor'], player)
         actors.add(actor)
         action = dict(player=actor, action=row.get('action') or row['verb'])
         amount = _bb_amount(row.get('amount'), blind)
@@ -122,7 +129,7 @@ def build_promoted_hand(record):
     if any('note' in r and (r.get('street'), r.get('note')) not in action_sources
            and re.search(r'\b(?:bets?|raises?|calls?|checks?|folds?|opens?|jams?|shoves?|3-bets?)\b', r['note'], re.I) for r in rows):
         errors.append('Unparsed text appears to contain poker actions; correct the transcription before promotion.')
-    revealed_by_player = {_hero_actor(name, player): cards(raw) for name, raw in meta['hole_cards'].items()}
+    revealed_by_player = {_canonical_actor(name, player): cards(raw) for name, raw in meta['hole_cards'].items()}
     shown = cards(record.get('shown_cards') or '') or revealed_by_player.get(player, [])
     if not shown:
         # Accept explicit 'with AsQd' in original shorthand, not an inferred holding.
@@ -131,12 +138,13 @@ def build_promoted_hand(record):
             break
     if shown and len(shown) != 2:
         errors.append('Hero hole cards must contain exactly two cards.')
-    stacks = {_hero_actor(re.sub(r'(?i)\s+(?:UTG[12]?|LJ|HJ|CO|BTN|BUTTON|SB|BB|MP|EP)$', '', name).strip(), player): amount for name, amount in meta['stacks'].items()}
+    stacks = {_canonical_actor(name, player): amount for name, amount in meta['stacks'].items()}
     seats = [dict(player=a, position=positions.get(a) or ('BTN' if a.lower() == 'button' else a.upper() if a.upper() in POSITIONS else None), stack_bb=(stacks[a] / blind if blind and a in stacks else None)) for a in sorted(actors)]
     effective = {opponent: min(stacks[player], stacks[opponent]) / blind for opponent in actors if opponent != player and player in stacks and opponent in stacks and blind}
     hand = dict(id='obs-'+str(record['id']), drill_players=[player], seats=seats,
                 shown_cards={**{a: cs for a, cs in revealed_by_player.items() if len(cs) == 2}, **({player: shown} if shown else {})},
                 effective_stack_bb_by_postflop_opponent={player: effective}, streets=active,
+                small_blind=meta['small_blind'], big_blind=blind, ante=meta['ante'],
                 source_urls=[record['source_url']] if record.get('source_url') else [],
                 observation_id=str(record['id']))
     return hand, errors
@@ -192,8 +200,9 @@ def render_saved(store):
         params['player'] = 'eq.' + player
     try:
         records = store.request(TABLE, params=params)
-        promoted = store.request(PROMOTED, params={'select': 'observation_id', 'limit': 1000})
+        promoted = store.request(PROMOTED, params={'select': 'observation_id,hand', 'limit': 1000})
         promoted_ids = {str(p['observation_id']) for p in promoted}
+        promoted_by_id = {str(p['observation_id']): p for p in promoted}
     except RuntimeError as exc:
         st.error(str(exc))
         return
@@ -214,6 +223,30 @@ def render_saved(store):
                 continue
             if str(record['id']) in promoted_ids:
                 st.success('Promoted to Decision training')
+                with st.expander('Repair promoted training data (original observation preserved)'):
+                    existing = promoted_by_id[str(record['id'])].get('hand') or {}
+                    original = record.get('shorthand') or ''
+                    correction = st.text_area('Verified complete transcription', value=original,
+                                              height=240, key='hs_repair_text_'+str(record['id']))
+                    proposed = dict(record, shorthand=correction)
+                    replacement, issues = build_promoted_hand(proposed)
+                    if issues:
+                        st.error('; '.join(issues))
+                    else:
+                        st.caption('New stacks (BB): ' + str({x['player']: x['stack_bb'] for x in replacement['seats']}))
+                        st.caption('Blinds: ' + str(replacement.get('small_blind')) + '/' + str(replacement.get('big_blind')))
+                    approved = st.checkbox('I verified this transcription against the source',
+                                           key='hs_repair_verify_'+str(record['id']))
+                    if st.button('Update promoted hand in Supabase', disabled=bool(issues) or not approved,
+                                 key='hs_repair_'+str(record['id'])):
+                        try:
+                            store.request(PROMOTED, 'PATCH', params={'id': 'eq.'+str(existing.get('id') or replacement['id'])},
+                                          record={'hand': replacement}, prefer='return=minimal')
+                        except RuntimeError as exc:
+                            st.error(str(exc))
+                        else:
+                            st.success('Promoted training hand updated. Open Decision training to see corrected stacks.')
+                            st.rerun()
                 continue
             # Corrections are used only for the proposed drill. The original
             # Supabase observation remains unchanged and available for audit.
