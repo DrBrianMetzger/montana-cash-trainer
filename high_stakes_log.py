@@ -10,93 +10,46 @@ TABLE = 'mct_high_stakes_observations'
 PROMOTED = 'mct_high_stakes_promoted_hands'
 PLAYERS = ('PR0DIGY', 'LLinusLLove', 'Linus Loeliger', 'Garrett Adelstein',
            'Andrew Robl', 'Matt Berkey', 'Biluzin')
-CARD = re.compile(r'(10|[2-9TJQKA])([shdc♠♥♦♣])', re.I)
-STREET = re.compile(r'\b(preflop|flop|turn|river)\b\s*:?', re.I)
-VERB = re.compile(r'\b(3-bets?|4-bets?|5-bets?|opened|opens?|raised|raises?|bets?|checks?|calls?|folds?|limps?|jams?|shoves?|all-in|x|f|c|b|r)\b', re.I)
-AMOUNT = re.compile(r'\s*(?:to\s+)?([$€£]?\d[\d,.]*\s*(?:bb|[km])?)', re.I)
+# The parser lives in its own module so capture and promotion use identical rules.
+from high_stakes_parser import parse_hand, preview_rows
+
 POSITIONS = {'UTG', 'UTG1', 'UTG2', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB', 'MP', 'EP'}
 SUITS = {'s': 's', 'h': 'h', 'd': 'd', 'c': 'c', '♠': 's', '♥': 'h', '♦': 'd', '♣': 'c'}
+CARD = re.compile(r'(10|[2-9TJQKA])([shdc♠♥♦♣])', re.I)
 
 
 def cards(text):
-    return [(('T' if r == '10' else r.upper()) + SUITS[s.lower() if s.lower() in SUITS else s])
-            for r, s in CARD.findall(text or '')]
-
-
-def _split(text):
-    """Split clauses at street headings, sentences and commas; never split numeric commas."""
-    text = re.sub(r'(?i)\b((?:10|[2-9TJQKA])[shdc♠♥♦♣])\s+on\s+(the\s+)?(turn|river|flop)\b', lambda m: m.group(3).title()+' '+m.group(1), text)
-    text = re.sub(r'(?i)\b((?:UTG\d?|LJ|HJ|CO|BTN|Button|SB|BB)(?:\s*,\s*(?:UTG\d?|LJ|HJ|CO|BTN|Button|SB|BB))+?)\s+folds?\b', lambda m: '; '.join(x.strip()+' folds' for x in m.group(1).split(',')), text)
-    text = re.sub(r'(?i)\b(Flop|Turn|River|Preflop)\b', r'|\1', text)
-    text = re.sub(r'(?<=[.!?])\s+(?=[A-Za-z])', '|', text)
-    text = re.sub(r'[;\n]|,(?!\d)', '|', text)
-    return [x.strip(' |.\t') for x in text.split('|') if x.strip(' |.\t')]
-
-
-def _action(segment, street):
-    m = VERB.search(segment)
-    if not m:
-        return None
-    actor = segment[:m.start()].strip(' .,:')
-    actor = re.sub(r'(?i)\s+in\s+(?:UTG\d?|LJ|HJ|CO|BTN|SB|BB|MP|EP)$', '', actor).strip()
-    if not actor or len(actor.split()) > 4 or actor.lower().startswith(('pot ', 'game ', 'ante ')):
-        return None
-    verb = m.group(1).lower()
-    verb_map = {'x': 'check', 'f': 'fold', 'c': 'call', 'b': 'bet', 'r': 'raise'}
-    action = verb_map.get(verb, verb.rstrip('s'))
-    if action.startswith(('3-bet', '4-bet', '5-bet')):
-        action = 'raise'
-    elif action in ('open', 'opene', 'opened', 'raise', 'raised'):
-        action = 'raise'
-    elif action in ('jam', 'shove', 'all-in'):
-        action = 'raise'  # action class only; size/all-in information retained separately
-    elif action == 'limp':
-        action = 'call'
-    if action not in ('fold', 'check', 'call', 'bet', 'raise'):
-        return None
-    tail = segment[m.end():]
-    size = AMOUNT.match(tail)
-    amount = size.group(1).strip() if size else None
-    return dict(street=street, actor=actor, verb=action, amount=amount,
-                all_in=verb in ('jam', 'jams', 'shove', 'shoves', 'all-in'),
-                text=segment)
-
-
-def preview_rows(note):
-    street, rows = 'Preflop', []
-    for part in _split(note):
-        heading = STREET.match(part)
-        if heading:
-            street = heading.group(1).title()
-            part = part[heading.end():].strip(' :')
-            if street != 'Preflop':
-                found = cards(part)
-                needed = 3 if street == 'Flop' else 1
-                if len(found) >= needed:
-                    found = found[:needed]
-                    rows.append(dict(street=street, board=found))
-                    # Remove only the leading board tokens.
-                    start = re.match(r'\s*(?:(?:10|[2-9TJQKA])[shdc♠♥♦♣]\s*){'+str(needed)+r'}', part, re.I)
-                    if start:
-                        part = part[start.end():].strip(' :')
-            if not part:
-                continue
-        row = _action(part, street)
-        rows.append(row if row else dict(street=street, note=part))
-    return rows
+    if isinstance(text, list):
+        text = ' '.join(text)
+    return [('T' if rank.upper() == '10' else rank.upper()) + SUITS[suit.lower()]
+            for rank, suit in CARD.findall(text or '')]
 
 
 def show_preview(rows):
     for row in rows or []:
+        street = row.get('street', '?')
         if 'board' in row:
-            st.text(f"{row['street']} board · {' '.join(row['board'])}")
+            board = row['board']
+            st.text(f"{street} board · {' '.join(board) if isinstance(board, list) else board}")
         elif 'actor' in row:
-            st.text(f"{row['street']} · {row['actor']} {row['verb']} {row.get('amount') or ''}".strip())
+            verb = row.get('action') or row.get('verb') or '?'
+            st.text(f"{street} · {row['actor']} {verb} {row.get('amount') or ''}".strip())
         else:
-            st.text(f"Unparsed ({row.get('street', '?')}) · {row.get('note', '')}")
+            st.text(f"Context / unparsed ({street}) · {row.get('note', '')}")
+
+
+def show_validation(note):
+    result = parse_hand(note)
+    v = result['validation']
+    st.caption(f"Parsed: {v['verified_actions']} actions · {v['boards']} board transitions · "
+               f"{v['unparsed_fragments']} context/unparsed fragments")
+    if v['unparsed_fragments']:
+        st.warning('Review contextual or unparsed text before promoting. These lines are not counted as actions.')
+    return result
 
 
 def _hero_actor(actor, player):
+    actor = re.sub(r'(?i)\s+in\s+(?:UTG\d?|LJ|HJ|CO|BTN|SB|BB|MP|EP)$', '', actor).strip()
     if actor.casefold() == player.casefold():
         return player
     first = player.split()[0].casefold()
@@ -138,18 +91,20 @@ def build_promoted_hand(record):
     for row in rows:
         street = row['street'].lower()
         if 'board' in row:
-            streets[street]['cards'] = row['board']
+            streets[street]['cards'] = cards(row['board'])
         if 'actor' not in row:
             continue
         actor = _hero_actor(row['actor'], player)
         actors.add(actor)
-        action = dict(player=actor, action=row['verb'])
+        action = dict(player=actor, action=row.get('action') or row['verb'])
         amount = _bb_amount(row.get('amount'), blind)
         if amount is not None:
             action['amount_bb'] = amount
         if row.get('all_in'):
             action['all_in'] = True
         streets[street]['actions'].append(action)
+    if any(row.get('action') == 'all-in' for row in rows if 'actor' in row):
+        errors.append('All-in actions need explicit bet/call classification before promotion.')
     if player not in actors:
         errors.append('No recognized decision by the selected player.')
     if len(actors) < 2:
@@ -160,8 +115,10 @@ def build_promoted_hand(record):
     for street in active:
         if street['street'] != 'preflop' and len(street['cards']) != (3 if street['street'] == 'flop' else 1):
             errors.append(f"{street['street'].title()} actions need an explicit board card or cards.")
-    if any('note' in r and re.search(r'\b(?:bets?|raises?|calls?|checks?|folds?)\b', r['note'], re.I) for r in rows):
-        errors.append('Some action lines are unparsed; edit the observation before promotion.')
+    action_sources = {(r.get('street'), r.get('source')) for r in rows if 'actor' in r}
+    if any('note' in r and (r.get('street'), r.get('note')) not in action_sources
+           and re.search(r'\b(?:bets?|raises?|calls?|checks?|folds?|opens?|jams?|shoves?|3-bets?)\b', r['note'], re.I) for r in rows):
+        errors.append('Unparsed text appears to contain poker actions; correct the transcription before promotion.')
     shown = cards(record.get('shown_cards') or '')
     if not shown:
         # Accept explicit 'with AsQd' in original shorthand, not an inferred holding.
@@ -191,7 +148,11 @@ def render_log(store, players):
                             key='hs_log_note')
     with preview:
         st.markdown('**Formatted preview**')
-        show_preview(preview_rows(note)) if note else st.caption('Enter a hand or quick observation.')
+        if note:
+            show_preview(preview_rows(note))
+            show_validation(note)
+        else:
+            st.caption('Enter a hand or quick observation.')
     with st.expander('Source and revealed cards'):
         source = st.text_input('Source URL (optional)', max_chars=2048, key='hs_log_source')
         timestamp = st.text_input('Video timestamp (optional)', max_chars=80, key='hs_log_timestamp')
@@ -248,18 +209,37 @@ def render_saved(store):
             if str(record['id']) in promoted_ids:
                 st.success('Promoted to Decision training')
                 continue
-            hand, errors = build_promoted_hand(record)
-            if errors:
-                st.caption('Not ready for a drill: ' + '; '.join(errors))
-                continue
-            st.caption(f"Ready: {sum(len(s['actions']) for s in hand['streets'] if s['street'])} recorded actions; unknown stacks and pots remain unknown.")
-            if st.button('Review & promote to training', key='hs_promote_'+str(record['id'])):
-                try:
-                    store.request(PROMOTED, 'POST', params={'on_conflict': 'id'},
-                                  record=dict(id=hand['id'], observation_id=record['id'], hand=hand),
-                                  prefer='resolution=ignore-duplicates,return=minimal')
-                except RuntimeError as exc:
-                    st.error(str(exc))
+            # Corrections are used only for the proposed drill. The original
+            # Supabase observation remains unchanged and available for audit.
+            with st.expander('Review / correct transcription before promotion'):
+                corrected = st.text_area(
+                    'Corrected hand transcription (original observation is preserved)',
+                    value=record.get('shorthand') or '', height=230,
+                    key='hs_correct_'+str(record['id']))
+                st.markdown('**Re-parsed action sequence**')
+                show_preview(preview_rows(corrected))
+                show_validation(corrected)
+                acknowledged = st.checkbox(
+                    'I verified the action order, street transitions, board and revealed cards against the source.',
+                    key='hs_verified_'+str(record['id']))
+                proposed = dict(record, shorthand=corrected)
+                hand, errors = build_promoted_hand(proposed)
+                # Unknown cards, stacks and pots stay unknown. Requiring
+                # explicit acknowledgement avoids promoting parser guesses.
+                if errors:
+                    st.error('Not ready for a drill: ' + '; '.join(errors))
                 else:
-                    st.success('Promoted. Open Decision training to practice this hand.')
-                    st.rerun()
+                    n = sum(len(s['actions']) for s in hand['streets'])
+                    st.info(f'{n} parsed actions. Missing stack and pot values remain unknown.')
+                if st.button('Promote verified hand to training',
+                             disabled=bool(errors) or not acknowledged,
+                             key='hs_promote_'+str(record['id'])):
+                    try:
+                        store.request(PROMOTED, 'POST', params={'on_conflict': 'id'},
+                                      record=dict(id=hand['id'], observation_id=record['id'], hand=hand),
+                                      prefer='resolution=ignore-duplicates,return=minimal')
+                    except RuntimeError as exc:
+                        st.error(str(exc))
+                    else:
+                        st.success('Promoted. Open Decision training to practice this hand.')
+                        st.rerun()

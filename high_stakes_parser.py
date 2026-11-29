@@ -100,6 +100,7 @@ def parse_hand(note):
             # Anything not accounted for (other than common punctuation/pot/card info)
             # stays explicitly flagged as unparsed context, not a made-up action.
             residual=ACTION.sub(' ',action_text)
+            residual=re.sub(r'(?i)\b(?:in\s+)?(?:UTG\d?|LJ|HJ|CO|BTN|Button|SB|BB|MP|EP)\b', ' ', residual)
             residual=re.sub(r'\b(?:with|and|then|pot|total|is|now|to|in|on|the|of|was|turn|river|flop)\b',' ',residual,flags=re.I)
             residual=re.sub(r'[\s.,:$]+','',residual)
             # Metadata-only fragments remain notes but do not masquerade as actions.
