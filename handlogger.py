@@ -240,7 +240,7 @@ PLAYER_ALIASES = {
 LIVE_HIGH_STAKES = [
     'Garrett Adelstein','Andrew Robl','Mariano','Wesley','Matt Berkey',
     'EWass','Bill Klein','JRB','Vertucci','NikAirBall','PeterWang',
-    'AndyStacks','Rampage','TexasMike','Patrick Antonius','Tom Dwan',
+    'AndyStacks','Rampage','TexasMike','StanleyTang','Patrick Antonius','Tom Dwan',
     'Daniel Cates',
 ]
 ONLINE_HIGH_STAKES = ['PrOdigy','Linus Loeliger','DavyJones','Biluzin',
@@ -547,7 +547,7 @@ def parse_with_seat_anchor(raw, known, seat_map):
 
 def render_handlogger():
     st.header('♠ HandLogger · Rev 4.0')
-    c=connect(); upgrade_31(c)
+    c=connect()
     room=st.selectbox('Room', ROOMS_V3, key='hl32_room')
     high=room in ('LiveHighStakes','OnlineHighStakes')
     ensure_npcs(c,room)
@@ -627,9 +627,8 @@ def render_handlogger():
         selected=st.selectbox('Player to seat',options,index=options.index(current),
             format_func=lambda pid:'Select player…' if pid is None else byid[pid]['name'],
             key=f'hl32_player_{room}')
-        if selected and selected!=st.session_state.get(selected_key):
-            st.session_state[f'hl40_quick_mode_{sid}']=None
-        st.session_state[selected_key]=selected
+        if selected and st.session_state.get(f'hl40_quick_mode_{sid}') is None:
+            st.session_state[selected_key]=selected
         with st.expander('Add new player'):
             with st.form(f'hl32_new_{room}'):
                 name=st.text_input('Player name or nickname')
@@ -827,7 +826,7 @@ def render_handlogger():
     order=actor_order({n:pid for n,pid in seat_map.items() if n not in prior_folds},button_hint,stage)
     current=status(action_log,order,stage)
     street_actions=[e for e in action_log if e['street']==stage]
-    if button_hint is None:st.caption('Select the button for correct betting order and skip-fold inference.')
+    if button_hint is None:st.warning('Dealer button unknown: seat-number order is provisional; inferred folds may be incorrect. Set the button for reliable action order.')
     if street_actions:
         for idx,a in enumerate(street_actions):
             code={'bet':'R','raise':'R','call':'C','all_in':'A','fold':'F','check':'X'}.get(a['action'],'X')
@@ -962,5 +961,5 @@ def render_handlogger():
             file_name='mct_handlogger_rev4_0_backup.json',mime='application/json',use_container_width=True)
         if st.button('Start new table session',key=f'hl32_newsession_{sid}'):
             c.execute('UPDATE sessions SET closed_at=? WHERE id=?',(utc(),sid));c.commit();st.rerun()
-        st.warning('Streamlit Community Cloud local SQLite is temporary. Download backups. Supabase and cross-module synchronization are not yet implemented.')
+        st.info('Player rosters, seating, sessions, and saved hands synchronize with Supabase. JSON backups remain available; CASH LABS integration is separate.')
     c.close()
