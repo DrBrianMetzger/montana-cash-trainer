@@ -1,28 +1,36 @@
-MCT HANDLOGGER REV 3.1 — INSTALLATION
-====================================
-1. Download and extract MCT_HandLogger_Rev_3_1.zip.
-2. In the existing Montana Cash Game Trainer GitHub repository, replace handlogger.py with the supplied handlogger.py.
-3. Do not replace app.py if it already imports and calls render_handlogger().
-4. Commit the change and wait for Streamlit Community Cloud to redeploy.
-5. Open HandLogger and verify the title reads "Rev 3.1".
-6. Choose a room. Select a player from the compact picker and tap the intended seat.
-7. Set dealer button if desired; press Start Logging.
-8. The table remains above hand notes. Tap a Montana seat to update its estimated stack or mark a bust.
-9. For player replacement, choose Edit lineup, select replacement player, then tap the seat.
-10. Export a JSON backup regularly from the Hand Library / backups expander.
+MCT HandLogger Rev 3.2 — MOBILE-FIRST LIVE CASH LOGGER
 
-NOTES
-- All 33 Cat's Paw players and the Zebra, Helena, LiveHighStakes, and OnlineHighStakes rosters are preserved.
-- High Stakes stack estimates are not required. NPCs can fill unknown opponents.
-- Stack history is stored in the new seat_changes SQLite table; previous data is not deleted.
-- Seat numbers stay fixed. Dealer button can be moved from the logging view.
-- The new compact layout uses CSS to prevent Streamlit columns from stacking on mobile. Actual mobile-browser rendering has not been tested in this environment; please verify on your phone.
-- Local SQLite on Streamlit Community Cloud is not durable; export backups. Supabase and automatic CASH LABS/LeakExploitFinder synchronization remain future work.
+INSTALL (GitHub + Streamlit Community Cloud)
+1. Extract this ZIP.
+2. In your existing MCT GitHub repository, upload/replace ONLY handlogger.py.
+3. Commit the change and wait for Streamlit to redeploy.
+4. Open HandLogger. The heading should say Rev 3.2.
+5. Choose Cat's Paw, select a player from the roster, tap a seat, repeat.
+6. Press Start Logging to hide the roster. The compact table stays above Quick hand notes.
 
-TESTS
+WHAT CHANGED
+- Compact 8-seat table by default; 9th seat optional during setup.
+- Seat 1 at bottom-left, numbers increase clockwise around the table.
+- Live dealer fixed at bottom center. No moving dealer-button controls.
+- No oversized decorative oval and no four-across Streamlit seat row.
+- Player and approximate stack on each occupied Montana seat.
+- Tap a seat to edit stack, mark bust, or empty; Edit table to replace a player.
+- Named position anchor (e.g., Logan UTG) infers button and other positions
+  per hand from the occupied seat order. Never assumes button advances between notes.
+- 6-, 7-, 8-, 9-handed position taxonomy retained.
+- High Stakes room separation and NPCs retained; stacks not required.
+- Hand library, study index, and JSON backup retained.
+
+IMPORTANT
+- The CSS is designed for mobile but actual phone-browser rendering has not
+  been verified. Please send a screenshot if any seats overflow.
+- Do not rely on local SQLite for long-term persistence on Streamlit Community
+  Cloud. Export JSON backups frequently. Supabase sync is not implemented.
+- The parser is conservative and incomplete hands are acceptable. It does not
+  invent folds or action observations that were not entered.
+- Position inference assumes the numbered seats advance clockwise in the
+  physical room; verify this against your actual Cat's Paw seating.
+- No app.py change is required if your existing app.py calls render_handlogger().
+
+RUN TESTS LOCALLY (optional)
 python -m unittest discover -p 'test*.py' -v
-
-FILES
-handlogger.py — drop-in Streamlit module
-README_INSTALL.txt — these instructions
-test_handlogger_rev2.py, test_rev3.py, test_rev31.py — automated tests

@@ -527,177 +527,229 @@ def export_31(c):
     return json.dumps(obj,indent=2)
 
 
+def compact_position_reference(n):
+    """Floptimal-style preflop action order, for reference only."""
+    return POSITION_ORDER.get(n, [])
+
+
+def seat_cycle_for_room(c, sid, include_ninth):
+    """Physical seats, clockwise from bottom-left, skipping unoccupied seats."""
+    return {n:r['player_id'] for n,r in seat_status(c,sid).items()
+            if (include_ninth or n!=9) and r['player_id'] and r['active']}
+
+
+def parse_with_seat_anchor(raw, known, seat_map):
+    """Infer positions afresh per hand; no moving-button session state."""
+    return parse_v2(raw, known, seat_map, button=None)
+
+
 def render_handlogger():
-    st.header('♠ HandLogger · Rev 3.1')
-    st.caption('Build your table once · keep it visible while taking notes · tap a seat to update')
-    c=connect();upgrade_31(c)
-    room=st.selectbox('Room',ROOMS_V3,key='hl31_room')
+    st.header('♠ HandLogger · Rev 3.2')
+    c=connect(); upgrade_31(c)
+    room=st.selectbox('Room', ROOMS_V3, key='hl32_room')
     high=room in ('LiveHighStakes','OnlineHighStakes')
     if high:ensure_npcs(c,room)
     sid=current_session(c,room)
-    ss=seat_status(c,sid)
     byid={p['id']:p for p in players(c)}
     eligible=room_roster(c,room)
-    session=c.execute('SELECT * FROM sessions WHERE id=?',(sid,)).fetchone()
-    setup_key=f'hl31_setup_{sid}'
-    selected_key=f'hl31_selected_{room}'
+    setup_key=f'hl32_setup_{sid}'
+    selected_key=f'hl32_selected_{room}'
+    ss=seat_status(c,sid)
+    if setup_key not in st.session_state:
+        st.session_state[setup_key]=not any(r['player_id'] for r in ss.values())
+    setup=st.session_state[setup_key]
     selected=st.session_state.get(selected_key)
     if selected not in {p['id'] for p in eligible}:selected=None
-    if setup_key not in st.session_state:st.session_state[setup_key]=not any(r['player_id'] for r in ss.values())
-    setup=st.session_state[setup_key]
+    nine_key=f'hl32_nine_{sid}'
+    if nine_key not in st.session_state:
+        st.session_state[nine_key]=bool(ss[9]['player_id'])
+    nine=st.session_state[nine_key]
+
     st.markdown("""<style>
-    /* The seating area MUST remain horizontal on mobile. Target only our keyed table. */
-    .st-key-mct31_table [data-testid="stHorizontalBlock"] {display:flex!important;flex-wrap:nowrap!important;gap:4px!important;align-items:center!important;}
-    .st-key-mct31_table [data-testid="column"] {min-width:0!important;width:0!important;flex:1 1 0!important;padding:0!important;}
-    .st-key-mct31_table .stButton button {min-height:53px!important;padding:3px 1px!important;font-size:clamp(9px,2.3vw,12px)!important;line-height:1.2!important;white-space:normal!important;overflow-wrap:anywhere!important;border-radius:9px!important;background:#236c55!important;color:#fff!important;border:1px solid #86a999!important;}
-    .st-key-mct31_table .stButton button:hover {background:#3b8a6e!important;}
-    .st-key-mct31_table {background:radial-gradient(ellipse,#207759,#0e4636);border:4px solid #855b37;border-radius:70px;padding:12px 8px;margin:8px 0 12px;}
-    .st-key-mct31_table [data-testid="stMarkdownContainer"] p {margin:0!important;}
-    .st-key-mct31_table .mct31-center {text-align:center;color:#e5fff1;font-size:12px;font-weight:750;letter-spacing:.6px;padding:12px 0;}
-    @media(max-width:640px){.st-key-mct31_table{border-radius:40px;padding:8px 4px}.st-key-mct31_table .stButton button{min-height:48px!important;font-size:10px!important}}
+    /* MOBILE-FIRST: no full-width oval, no giant decorative table. */
+    .st-key-mct32_table {background:#12523e;border:2px solid #a67c4e;border-radius:25px;
+        padding:6px!important;margin:3px 0 6px;max-width:100%!important;box-sizing:border-box!important;}
+    .st-key-mct32_table [data-testid="stHorizontalBlock"] {display:flex!important;
+        flex-wrap:nowrap!important;gap:4px!important;align-items:center!important;min-width:0!important;}
+    .st-key-mct32_table [data-testid="column"] {flex:1 1 0!important;width:0!important;
+        min-width:0!important;max-width:none!important;padding:0!important;}
+    .st-key-mct32_table .stButton {width:100%!important;min-width:0!important;}
+    .st-key-mct32_table .stButton button {width:100%!important;min-width:0!important;
+        min-height:32px!important;height:36px!important;padding:1px 2px!important;
+        font-size:10px!important;line-height:1.05!important;white-space:pre-line!important;
+        overflow:hidden!important;text-overflow:ellipsis!important;overflow-wrap:anywhere!important;
+        border-radius:7px!important;background:#276f55!important;color:#fff!important;
+        border:1px solid #6aa68b!important;box-shadow:none!important;}
+    .st-key-mct32_table .stButton button p {font-size:10px!important;line-height:1.05!important;
+        margin:0!important;white-space:pre-line!important;}
+    .st-key-mct32_table [data-testid="stVerticalBlock"] {gap:3px!important;}
+    .st-key-mct32_table .mct32-center {text-align:center;color:#d1e7dc;font-size:9px;
+        line-height:1.15;font-weight:700;white-space:nowrap;}
+    .st-key-mct32_table .mct32-dealer {text-align:center;color:#f3dfb9;
+        font-size:10px;font-weight:700;line-height:1.1;}
+    @media(max-width:640px) {
+      .st-key-mct32_table {padding:4px!important;border-radius:18px!important;}
+      .st-key-mct32_table .stButton button {height:33px!important;min-height:33px!important;font-size:9px!important;}
+      .st-key-mct32_table .stButton button p {font-size:9px!important;}
+    }
     </style>""",unsafe_allow_html=True)
 
+    # Setup controls disappear when logging. Only show roster when explicitly editing.
     if setup:
-        st.markdown('#### Set up table')
-        st.caption('Choose a player, then tap the seat. When finished, Start Logging hides the roster.')
-        search=st.text_input('Find player',key=f'hl31_search_{room}',placeholder='Search roster…')
-        shown=[p for p in eligible if search.casefold() in p['name'].casefold() and not (high and re.fullmatch(r'NPC\d+',p['name']))]
-        # A selectbox is much more compact than a grid of dozens of buttons on mobile.
+        st.caption('Select a player, then tap their physical seat. Seat 1 is bottom left.')
+        search=st.text_input('Find player',key=f'hl32_search_{room}',placeholder='Search roster…')
+        shown=[p for p in eligible if search.casefold() in p['name'].casefold()
+               and not (high and re.fullmatch(r'NPC\d+',p['name']))]
         options=[None]+[p['id'] for p in shown]
         current=selected if selected in options else None
-        choice=st.selectbox('Player to seat',options,index=options.index(current),
-            format_func=lambda pid:'Select player…' if pid is None else byid[pid]['name'],key=f'hl31_player_{room}')
-        st.session_state[selected_key]=choice
-        selected=choice
+        selected=st.selectbox('Player to seat',options,index=options.index(current),
+            format_func=lambda pid:'Select player…' if pid is None else byid[pid]['name'],
+            key=f'hl32_player_{room}')
+        st.session_state[selected_key]=selected
         with st.expander('Add new player'):
-            with st.form(f'hl31_new_{room}'):
+            with st.form(f'hl32_new_{room}'):
                 name=st.text_input('Player name or nickname')
-                if st.form_submit_button('Add'):
+                if st.form_submit_button('Add player'):
                     try:
                         pid=new_player(c,canonical_player_name(name),room)
                         st.session_state[selected_key]=pid
                         st.rerun()
                     except ValueError as exc:st.error(str(exc))
-        if high and st.button('Fill remaining seats with NPCs',key=f'hl31_npc_{sid}'):
+        if high and st.button('Fill empty seats with NPCs',key=f'hl32_npcs_{sid}'):
             used={r['player_id'] for r in ss.values() if r['player_id']}
-            npc=[p['id'] for p in eligible if re.fullmatch(r'NPC\d+',p['name'])]
-            for n in range(1,10):
+            npcs=[p['id'] for p in eligible if re.fullmatch(r'NPC\d+',p['name'])]
+            for n in range(1,10 if nine else 9):
                 if not ss[n]['player_id']:
-                    pid=next((x for x in npc if x not in used),None)
+                    pid=next((x for x in npcs if x not in used),None)
                     if pid:record_seat_change(c,sid,n,'assign',pid);used.add(pid)
             st.rerun()
     else:
-        if st.button('Edit lineup',key=f'hl31_editlineup_{sid}'):
+        if st.button('Edit table / players',key=f'hl32_edit_{sid}'):
             st.session_state[setup_key]=True;st.rerun()
 
-    def seat_label(n):
-        r=ss[n];pid=r['player_id']
-        name=byid[pid]['name'] if pid in byid else 'Empty'
-        if name=='Garrett Adelstein':name='Garrett'
-        if name=='Andrew Robl':name='Robl'
-        if name=='Linus Loeliger':name='Linus'
-        if name=='Matt Berkey':name='Berkey'
-        if name=='Patrick Antonius':name='Antonius'
-        # Labels use short lines to fit narrow mobile screens.
-        name=name[:12]
-        stack='' if high or r['stack_estimate'] is None else '\n$'+f'{r["stack_estimate"]:,.0f}'
-        btn=' D' if session['button_seat']==n else ''
-        return f'{n}{btn} · {name}{stack}'
+    # Cat's Paw defaults to 8 seats, with 9 only by deliberate selection.
+    if setup:
+        nine=st.toggle('Rare 9-seat layout',value=nine,key=f'hl32_toggle_{sid}')
+        st.session_state[nine_key]=nine
+    elif nine:
+        st.caption('9-seat layout · edit table to change')
+
+    def short_name(name):
+        return {'Garrett Adelstein':'Garrett','Andrew Robl':'Robl',
+            'Linus Loeliger':'Linus','Matt Berkey':'Berkey',
+            'Patrick Antonius':'Antonius'}.get(name,name)[:10]
 
     def seat_btn(n):
-        if st.button(seat_label(n),key=f'hl31_seat_{sid}_{n}',use_container_width=True):
+        r=ss[n];pid=r['player_id']
+        name=short_name(byid[pid]['name']) if pid in byid else 'Empty'
+        stack='' if high or r['stack_estimate'] is None else f' ${r["stack_estimate"]:,.0f}'
+        label=f'S{n} {name}{stack}'
+        if st.button(label,key=f'hl32_seat_{sid}_{n}',use_container_width=True):
             if setup and selected:
                 record_seat_change(c,sid,n,'assign',selected)
             else:
-                st.session_state[f'hl31_manage_{sid}']=n
+                st.session_state[f'hl32_manage_{sid}']=n
             st.rerun()
 
-    # Fixed horizontal rows, styled so Streamlit cannot stack them on mobile.
-    with st.container(key='mct31_table'):
-        top=st.columns(4,gap='small')
-        for col,n in zip(top,[9,1,2,3]):
-            with col:seat_btn(n)
-        mid=st.columns([1,2,1],gap='small')
-        with mid[0]:seat_btn(8)
-        with mid[1]:st.markdown('<div class="mct31-center">MCT<br>'+('HIGH STAKES' if high else 'MONTANA CASH')+'</div>',unsafe_allow_html=True)
-        with mid[2]:seat_btn(4)
-        bottom=st.columns(3,gap='small')
-        for col,n in zip(bottom,[7,6,5]):
-            with col:seat_btn(n)
+    # Fixed live dealer at the bottom. Physical seat numbers increase clockwise:
+    # bottom-left S1, left S2/S3, top S4/S5, right S6/S7, bottom-right S8.
+    # Optional S9 sits bottom-center, immediately above the fixed dealer.
+    with st.container(key='mct32_table'):
+        top=st.columns([1,1,1],gap='small',vertical_alignment='center')
+        with top[0]:seat_btn(4)
+        with top[1]:st.markdown('<div class="mct32-center">CAT’S PAW</div>' if room=="Cat's Paw" else '<div class="mct32-center">'+room[:14]+'</div>',unsafe_allow_html=True)
+        with top[2]:seat_btn(5)
+        middle=st.columns([1,1,1],gap='small',vertical_alignment='center')
+        with middle[0]:seat_btn(3)
+        with middle[1]:st.markdown('<div class="mct32-center">MCT</div>',unsafe_allow_html=True)
+        with middle[2]:seat_btn(6)
+        lower=st.columns([1,1,1],gap='small',vertical_alignment='center')
+        with lower[0]:seat_btn(2)
+        with lower[1]:st.markdown('<div class="mct32-center">● LIVE</div>' if not high else '<div class="mct32-center">STUDY</div>',unsafe_allow_html=True)
+        with lower[2]:seat_btn(7)
+        bottom=st.columns([1,1,1],gap='small',vertical_alignment='center')
+        with bottom[0]:seat_btn(1)
+        with bottom[1]:
+            if nine:seat_btn(9)
+            else:st.markdown('<div class="mct32-dealer">♟ DEALER<br>FIXED</div>',unsafe_allow_html=True)
+        with bottom[2]:seat_btn(8)
+        if nine:
+            st.markdown('<div class="mct32-dealer">♟ LIVE DEALER · FIXED</div>',unsafe_allow_html=True)
 
-    managed=st.session_state.get(f'hl31_manage_{sid}')
-    if managed in range(1,10):
+    managed=st.session_state.get(f'hl32_manage_{sid}')
+    if managed in range(1,10) and (nine or managed!=9):
         r=ss[managed];pid=r['player_id']
-        with st.container(border=True):
-            st.markdown(f'**Seat {managed} · {byid[pid]["name"] if pid in byid else "Empty"}**')
+        with st.expander(f'Seat {managed}: {byid[pid]["name"] if pid in byid else "Empty"} · edit',expanded=True):
             if not high and pid:
                 stack=st.number_input('Estimated stack ($)',min_value=0.0,max_value=100000000.0,
-                    value=float(r['stack_estimate'] or 0),step=25.0,key=f'hl31_stack_{sid}_{managed}_{pid}')
-                if st.button('Save stack estimate',key=f'hl31_savestack_{sid}_{managed}',type='primary'):
-                    record_seat_change(c,sid,managed,'stack',new_stack=stack)
-                    st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
-                if st.button('Mark busted ($0)',key=f'hl31_bust_{sid}_{managed}'):
-                    record_seat_change(c,sid,managed,'stack',new_stack=0)
-                    st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
-            if st.button('Empty seat / player left',key=f'hl31_empty_{sid}_{managed}'):
+                    value=float(r['stack_estimate'] or 0),step=25.0,
+                    key=f'hl32_stack_{sid}_{managed}_{pid}')
+                a,b=st.columns(2)
+                with a:
+                    if st.button('Save stack',key=f'hl32_save_{sid}_{managed}',use_container_width=True):
+                        record_seat_change(c,sid,managed,'stack',new_stack=stack)
+                        st.session_state.pop(f'hl32_manage_{sid}',None);st.rerun()
+                with b:
+                    if st.button('Busted · $0',key=f'hl32_bust_{sid}_{managed}',use_container_width=True):
+                        record_seat_change(c,sid,managed,'stack',new_stack=0)
+                        st.session_state.pop(f'hl32_manage_{sid}',None);st.rerun()
+            if st.button('Empty seat / player left',key=f'hl32_empty_{sid}_{managed}'):
                 record_seat_change(c,sid,managed,'empty')
-                st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
-            st.caption('To replace a player: Edit lineup → select replacement → tap this seat. Old stack is archived.')
-            if st.button('Close seat controls',key=f'hl31_close_{sid}_{managed}'):
-                st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
+                st.session_state.pop(f'hl32_manage_{sid}',None);st.rerun()
+            st.caption('To replace: Edit table → select new player → tap seat.')
+            if st.button('Close',key=f'hl32_close_{sid}_{managed}'):
+                st.session_state.pop(f'hl32_manage_{sid}',None);st.rerun()
 
-    active=[n for n in range(1,10) if ss[n]['player_id'] and ss[n]['active']]
     if setup:
-        button=st.selectbox('Dealer button (optional)',[None]+active,
-            index=([None]+active).index(session['button_seat']) if session['button_seat'] in active else 0,
-            format_func=lambda n:'Unknown' if n is None else f'Seat {n} · {byid[ss[n]["player_id"]]["name"]}',key=f'hl31_button_{sid}')
-        if button!=session['button_seat']:
-            c.execute('UPDATE sessions SET button_seat=? WHERE id=?',(button,sid));c.commit()
-        if st.button('Start Logging',type='primary',use_container_width=True,key=f'hl31_start_{sid}'):
-            st.session_state[setup_key]=False;st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
-    else:
-        st.caption(f'{len(active)} active seats · tap a seat to '+('manage player' if high else 'update stack, bust, or replace player'))
-        if st.button('Move dealer button',key=f'hl31_movebutton_{sid}'):
-            if active:
-                prior=session['button_seat']
-                nxt=active[(active.index(prior)+1)%len(active)] if prior in active else active[0]
-                c.execute('UPDATE sessions SET button_seat=? WHERE id=?',(nxt,sid));c.commit();st.rerun()
+        if st.button('Start Logging',type='primary',use_container_width=True,key=f'hl32_start_{sid}'):
+            st.session_state[setup_key]=False
+            st.session_state.pop(f'hl32_manage_{sid}',None)
+            st.rerun()
 
-    # Table is ALWAYS directly above notes, including after setup is complete.
-    st.markdown('#### Hand notes')
-    raw=st.text_area('Poker shorthand',height=145,key=f'hl31_raw_{room}',
-        placeholder='Garrett BTN opens 2500. NPC1 BB calls. Flop Kh 8d 4c. NPC1 checks…' if high else
-        'Trevor opens $12. Brian calls BTN. Flop Ks 8d 4h. Trevor bets $20…')
+    # Clear the previous hand only on the next rerun (Streamlit widget-safe).
+    if st.session_state.pop(f'hl32_clear_{room}', False):
+        st.session_state[f'hl32_raw_{room}']=''
+    # Hand notes always follow the compact table, without button tracking.
+    st.markdown('#### Quick hand notes')
+    raw=st.text_area('Poker shorthand',height=110,key=f'hl32_raw_{room}',
+        placeholder='Steve UTG 12, Jason call, Brian CO 40. Flop Ks 8d 4h…' if not high else
+        'Garrett BTN opens 2500, NPC1 BB calls. Flop Kh 8d 4c…')
+    seat_map={n:r['player_id'] for n,r in ss.items()
+              if (nine or n!=9) and r['active'] and r['player_id']}
     if st.button('Preview hand',type='primary',disabled=not raw.strip(),use_container_width=True):
-        parsed=parse_v2(raw,eligible,{n:r['player_id'] for n,r in ss.items() if r['active']},session['button_seat'])
+        parsed=parse_with_seat_anchor(raw,eligible,seat_map)
         parsed.update({'room':room,'table_snapshot':{str(n):{'player_id':r['player_id'],
             'name':byid[r['player_id']]['name'],'dealt_in':bool(r['active']),
             'stack_estimate':None if high else r['stack_estimate']}
-            for n,r in ss.items() if r['player_id']},'featured_player_ids':[
-            r['player_id'] for r in ss.values() if r['player_id'] and
-            not re.fullmatch(r'NPC\d+',byid[r['player_id']]['name'])]})
-        st.session_state[f'hl31_preview_{sid}']={'text':raw,'parsed':parsed}
-    preview=st.session_state.get(f'hl31_preview_{sid}')
+            for n,r in ss.items() if r['player_id'] and (nine or n!=9)},
+            'featured_player_ids':[r['player_id'] for n,r in ss.items()
+              if r['player_id'] and (nine or n!=9) and
+              not re.fullmatch(r'NPC\d+',byid[r['player_id']]['name'])]})
+        st.session_state[f'hl32_preview_{sid}']={'text':raw,'parsed':parsed}
+    preview=st.session_state.get(f'hl32_preview_{sid}')
     if preview:
         if preview['text']!=raw:st.warning('Notes changed. Preview again before saving.')
         else:
-            if preview['parsed']['events']:st.dataframe(preview['parsed']['events'],hide_index=True,use_container_width=True)
+            if preview['parsed']['events']:
+                st.dataframe(preview['parsed']['events'],hide_index=True,use_container_width=True)
             for warning in preview['parsed']['warnings']:st.warning(warning)
-            if st.button('Save hand → Hand Library + Study Index',type='primary',use_container_width=True):
-                hid=save_hand(c,sid,raw,preview['parsed'],'High-stakes study' if high else 'Live observation',True)
+            if st.button('Save hand',type='primary',use_container_width=True):
+                hid=save_hand(c,sid,raw,preview['parsed'],
+                    'High-stakes study' if high else 'Live observation',True)
                 count=make_decisions(c,hid,preview['parsed'])
-                st.session_state.pop(f'hl31_preview_{sid}',None)
-                st.success(f'Saved hand {hid[:8]} · {count} decisions indexed.')
-    with st.expander('Hand Library / backups / session controls'):
+                st.session_state.pop(f'hl32_preview_{sid}',None)
+                st.session_state[f'hl32_clear_{room}']=True
+                st.success(f'Saved hand {hid[:8]} · {count} study decisions indexed.')
+    with st.expander('Hand Library · Backup · New session'):
         hands=c.execute("""SELECT h.* FROM hands h JOIN sessions s ON s.id=h.session_id
             WHERE s.room=? ORDER BY h.created_at DESC LIMIT 100""",(room,)).fetchall()
         st.caption(f'{len(hands)} recent hands')
         for h in hands[:15]:
-            with st.expander(f'{h["created_at"][:16]} · {h["raw_text"][:70]}'):
+            with st.expander(f'{h["created_at"][:16]} · {h["raw_text"][:65]}'):
                 st.write(h['raw_text'])
-        st.download_button('Download JSON backup (includes stack history)',export_31(c),
-            file_name='mct_handlogger_rev3_1_backup.json',mime='application/json',use_container_width=True)
-        if st.button('Start new table session',key=f'hl31_newsession_{sid}'):
+        st.download_button('Download JSON backup',export_31(c),
+            file_name='mct_handlogger_rev3_2_backup.json',mime='application/json',use_container_width=True)
+        if st.button('Start new table session',key=f'hl32_newsession_{sid}'):
             c.execute('UPDATE sessions SET closed_at=? WHERE id=?',(utc(),sid));c.commit();st.rerun()
-        st.warning('Local SQLite on Streamlit Community Cloud is temporary. Download backups. Supabase/CASH LABS/LeakExploitFinder automatic synchronization is not yet implemented.')
+        st.warning('Streamlit Community Cloud local SQLite is temporary. Download backups. Supabase and cross-module synchronization are not yet implemented.')
     c.close()
