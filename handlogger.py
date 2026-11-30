@@ -1,5 +1,6 @@
 """MCT HandLogger 1.0: Streamlit UI, deterministic poker parser, portable storage."""
 from __future__ import annotations
+import html
 import json, re, sqlite3, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -544,7 +545,7 @@ def parse_with_seat_anchor(raw, known, seat_map):
 
 
 def render_handlogger():
-    st.header('♠ HandLogger · Rev 3.2')
+    st.header('♠ HandLogger · Rev 3.3')
     c=connect(); upgrade_31(c)
     room=st.selectbox('Room', ROOMS_V3, key='hl32_room')
     high=room in ('LiveHighStakes','OnlineHighStakes')
@@ -565,33 +566,25 @@ def render_handlogger():
         st.session_state[nine_key]=bool(ss[9]['player_id'])
     nine=st.session_state[nine_key]
 
+    # The Pluribus table uses a single HTML/CSS oval rather than Streamlit
+    # columns.  Reuse that responsive approach for HandLogger's compact map.
     st.markdown("""<style>
-    /* MOBILE-FIRST: no full-width oval, no giant decorative table. */
-    .st-key-mct32_table {background:#12523e;border:2px solid #a67c4e;border-radius:25px;
-        padding:6px!important;margin:3px 0 6px;max-width:100%!important;box-sizing:border-box!important;}
-    .st-key-mct32_table [data-testid="stHorizontalBlock"] {display:flex!important;
-        flex-wrap:nowrap!important;gap:4px!important;align-items:center!important;min-width:0!important;}
-    .st-key-mct32_table [data-testid="column"] {flex:1 1 0!important;width:0!important;
-        min-width:0!important;max-width:none!important;padding:0!important;}
-    .st-key-mct32_table .stButton {width:100%!important;min-width:0!important;}
-    .st-key-mct32_table .stButton button {width:100%!important;min-width:0!important;
-        min-height:32px!important;height:36px!important;padding:1px 2px!important;
-        font-size:10px!important;line-height:1.05!important;white-space:pre-line!important;
-        overflow:hidden!important;text-overflow:ellipsis!important;overflow-wrap:anywhere!important;
-        border-radius:7px!important;background:#276f55!important;color:#fff!important;
-        border:1px solid #6aa68b!important;box-shadow:none!important;}
-    .st-key-mct32_table .stButton button p {font-size:10px!important;line-height:1.05!important;
-        margin:0!important;white-space:pre-line!important;}
-    .st-key-mct32_table [data-testid="stVerticalBlock"] {gap:3px!important;}
-    .st-key-mct32_table .mct32-center {text-align:center;color:#d1e7dc;font-size:9px;
-        line-height:1.15;font-weight:700;white-space:nowrap;}
-    .st-key-mct32_table .mct32-dealer {text-align:center;color:#f3dfb9;
-        font-size:10px;font-weight:700;line-height:1.1;}
-    @media(max-width:640px) {
-      .st-key-mct32_table {padding:4px!important;border-radius:18px!important;}
-      .st-key-mct32_table .stButton button {height:33px!important;min-height:33px!important;font-size:9px!important;}
-      .st-key-mct32_table .stButton button p {font-size:9px!important;}
-    }
+    .mct-hl-felt{position:relative;width:100%;max-width:420px;height:165px;
+      margin:4px auto 7px;border:5px solid #293a3d;border-radius:48% / 44%;
+      background:radial-gradient(ellipse,#27815a,#155c40 72%,#0e4737);
+      box-shadow:inset 0 0 0 2px #9cb9a4;box-sizing:border-box;color:#fff}
+    .mct-hl-seat{position:absolute;transform:translate(-50%,-50%);
+      width:21%;max-width:82px;min-width:0;box-sizing:border-box;
+      text-align:center;background:#182d31f2;border:1px solid #91b1a5;
+      border-radius:7px;padding:2px 2px;font-size:9px;line-height:1.2;
+      overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .mct-hl-seat b{display:block;font-size:10px;overflow:hidden;text-overflow:ellipsis}
+    .mct-hl-seat i{font-style:normal;color:#d5e7dd;font-size:9px}
+    .mct-hl-center{position:absolute;top:47%;left:50%;transform:translate(-50%,-50%);
+      font-size:11px;font-weight:700;color:#cce4d7}
+    .mct-hl-dealer{text-align:center;font-size:10px;color:#c7c9c8;margin:-4px auto 4px}
+    @media(max-width:420px){.mct-hl-felt{height:150px;border-width:4px}
+      .mct-hl-seat{font-size:8px;padding:2px 1px}.mct-hl-seat b{font-size:9px}}
     </style>""",unsafe_allow_html=True)
 
     # Setup controls disappear when logging. Only show roster when explicitly editing.
@@ -639,42 +632,46 @@ def render_handlogger():
             'Linus Loeliger':'Linus','Matt Berkey':'Berkey',
             'Patrick Antonius':'Antonius'}.get(name,name)[:10]
 
-    def seat_btn(n):
-        r=ss[n];pid=r['player_id']
-        name=short_name(byid[pid]['name']) if pid in byid else 'Empty'
-        stack='' if high or r['stack_estimate'] is None else f' ${r["stack_estimate"]:,.0f}'
-        label=f'S{n} {name}{stack}'
-        if st.button(label,key=f'hl32_seat_{sid}_{n}',use_container_width=True):
-            if setup and selected:
-                record_seat_change(c,sid,n,'assign',selected)
-            else:
-                st.session_state[f'hl32_manage_{sid}']=n
-            st.rerun()
+    # The shared Pluribus visual language: a single responsive felt/rail and
+    # absolutely positioned seat badges. No st.columns() inside the diagram.
+    # Physical seats are clockwise, with S1 bottom-left and the fixed live
+    # dealer at bottom center. The seat selector below is native Streamlit,
+    # deliberately separate from the HTML to guarantee click handling on mobile.
+    def seat_diagram():
+        coords8={1:(23,82),2:(9,59),3:(19,24),4:(40,11),
+                 5:(62,11),6:(83,24),7:(91,59),8:(78,82)}
+        coords9={1:(21,82),2:(8,58),3:(17,24),4:(36,11),
+                 5:(62,11),6:(83,24),7:(92,58),8:(80,82),9:(50,88)}
+        coords=coords9 if nine else coords8
+        badges=[]
+        for n,(x,y) in coords.items():
+            r=ss[n];pid=r['player_id']
+            name=short_name(byid[pid]['name']) if pid in byid else 'Empty'
+            stack='' if high or r['stack_estimate'] is None else f'${r["stack_estimate"]:,.0f}'
+            badges.append(f'<div class="mct-hl-seat" style="left:{x}%;top:{y}%">'
+                          f'<b>S{n} {html.escape(name)}</b><i>{html.escape(stack)}</i></div>')
+        felt='<div class="mct-hl-felt">'+''.join(badges)+ '<div class="mct-hl-center">MCT</div></div>'
+        dealer='<div class="mct-hl-dealer">♟ LIVE DEALER · FIXED</div>' if not high else ''
+        st.markdown(felt+dealer,unsafe_allow_html=True)
 
-    # Fixed live dealer at the bottom. Physical seat numbers increase clockwise:
-    # bottom-left S1, left S2/S3, top S4/S5, right S6/S7, bottom-right S8.
-    # Optional S9 sits bottom-center, immediately above the fixed dealer.
-    with st.container(key='mct32_table'):
-        top=st.columns([1,1,1],gap='small',vertical_alignment='center')
-        with top[0]:seat_btn(4)
-        with top[1]:st.markdown('<div class="mct32-center">CAT’S PAW</div>' if room=="Cat's Paw" else '<div class="mct32-center">'+room[:14]+'</div>',unsafe_allow_html=True)
-        with top[2]:seat_btn(5)
-        middle=st.columns([1,1,1],gap='small',vertical_alignment='center')
-        with middle[0]:seat_btn(3)
-        with middle[1]:st.markdown('<div class="mct32-center">MCT</div>',unsafe_allow_html=True)
-        with middle[2]:seat_btn(6)
-        lower=st.columns([1,1,1],gap='small',vertical_alignment='center')
-        with lower[0]:seat_btn(2)
-        with lower[1]:st.markdown('<div class="mct32-center">● LIVE</div>' if not high else '<div class="mct32-center">STUDY</div>',unsafe_allow_html=True)
-        with lower[2]:seat_btn(7)
-        bottom=st.columns([1,1,1],gap='small',vertical_alignment='center')
-        with bottom[0]:seat_btn(1)
-        with bottom[1]:
-            if nine:seat_btn(9)
-            else:st.markdown('<div class="mct32-dealer">♟ DEALER<br>FIXED</div>',unsafe_allow_html=True)
-        with bottom[2]:seat_btn(8)
-        if nine:
-            st.markdown('<div class="mct32-dealer">♟ LIVE DEALER · FIXED</div>',unsafe_allow_html=True)
+    seat_diagram()
+    # Native control is intentionally outside the visual: st.pills wraps on
+    # narrow phones and avoids the huge/overflowing st.columns seat buttons.
+    visible=list(range(1,10 if nine else 9))
+    seat_choice=st.pills('Tap seat to assign / edit',
+                         options=visible,format_func=lambda n:f'S{n}',
+                         selection_mode='single',key=f'hl33_pick_{sid}')
+    pick_key=f'hl33_last_pick_{sid}'
+    if seat_choice is None:
+        st.session_state[pick_key]=None
+    elif seat_choice!=st.session_state.get(pick_key):
+        st.session_state[pick_key]=seat_choice
+        if setup and selected:
+            record_seat_change(c,sid,seat_choice,'assign',selected)
+            st.rerun()
+        else:
+            st.session_state[f'hl32_manage_{sid}']=seat_choice
+            st.rerun()
 
     managed=st.session_state.get(f'hl32_manage_{sid}')
     if managed in range(1,10) and (nine or managed!=9):
