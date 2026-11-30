@@ -484,125 +484,220 @@ def ensure_npcs(c,room,count=9):
     c.commit()
 
 
+# Rev 3.1: mobile-first persistent table and optional Montana stack snapshots.
+def upgrade_31(c):
+    upgrade(c)
+    cols={r['name'] for r in c.execute('PRAGMA table_info(seats)')}
+    if 'stack_estimate' not in cols:
+        c.execute('ALTER TABLE seats ADD COLUMN stack_estimate REAL')
+    c.execute("""CREATE TABLE IF NOT EXISTS seat_changes (
+        id TEXT PRIMARY KEY, session_id TEXT NOT NULL, seat INTEGER NOT NULL,
+        player_id TEXT, event TEXT NOT NULL, old_stack REAL, new_stack REAL,
+        created_at TEXT NOT NULL)""")
+    c.commit()
+
+
+def record_seat_change(c,sid,seat,event,new_player=None,new_stack=None):
+    old=c.execute('SELECT player_id,stack_estimate FROM seats WHERE session_id=? AND seat=?',(sid,seat)).fetchone()
+    if old is None:raise ValueError('Seat does not exist')
+    if new_stack is not None and (not 0 <= float(new_stack) <= 100000000):
+        raise ValueError('Stack must be between 0 and 100,000,000')
+    if event=='stack':
+        c.execute('UPDATE seats SET stack_estimate=? WHERE session_id=? AND seat=?',(new_stack,sid,seat))
+    elif event in ('assign','replace','empty'):
+        pid=None if event=='empty' else new_player
+        if pid and not c.execute('SELECT 1 FROM players WHERE id=?',(pid,)).fetchone():raise ValueError('Unknown player')
+        if pid:
+            # Move player without duplicating their seat. Preserve old stack only at the original seat's audit record.
+            prior=c.execute('SELECT seat FROM seats WHERE session_id=? AND player_id=?',(sid,pid)).fetchone()
+            if prior and prior['seat']!=seat:
+                record_seat_change(c,sid,prior['seat'],'empty')
+        c.execute('UPDATE seats SET player_id=?,stack_estimate=?,active=1 WHERE session_id=? AND seat=?',
+                  (pid,new_stack,sid,seat))
+    else:raise ValueError('Unknown seat event')
+    c.execute('INSERT INTO seat_changes VALUES (?,?,?,?,?,?,?,?)',
+              (uuid.uuid4().hex,sid,seat,old['player_id'],event,old['stack_estimate'],new_stack,utc()))
+    c.commit()
+
+
+def export_31(c):
+    obj=json.loads(export_v2(c))
+    obj['schema']='mct-handlogger-v3.1'
+    obj['tables']['seat_changes']=[dict(x) for x in c.execute('SELECT * FROM seat_changes')]
+    return json.dumps(obj,indent=2)
+
+
 def render_handlogger():
-    st.header('♠ HandLogger · Rev 3.0')
-    st.caption('Tap a player, then tap their seat · high-stakes featured-player study · Montana opponent tracking')
-    c=connect();upgrade(c)
-    room=st.selectbox('Room',ROOMS_V3,key='hl3_room')
+    st.header('♠ HandLogger · Rev 3.1')
+    st.caption('Build your table once · keep it visible while taking notes · tap a seat to update')
+    c=connect();upgrade_31(c)
+    room=st.selectbox('Room',ROOMS_V3,key='hl31_room')
     high=room in ('LiveHighStakes','OnlineHighStakes')
     if high:ensure_npcs(c,room)
     sid=current_session(c,room)
     ss=seat_status(c,sid)
-    allp=players(c);byid={p['id']:p for p in allp}
+    byid={p['id']:p for p in players(c)}
     eligible=room_roster(c,room)
     session=c.execute('SELECT * FROM sessions WHERE id=?',(sid,)).fetchone()
-    st.markdown('### 1 · Select player and tap seat')
-    st.caption('For High Stakes, assign the featured player and leave the remaining opponents as NPCs. Tap an occupied seat to replace its player.')
-    search=st.text_input('Find player',key=f'hl3_search_{room}',placeholder='Search roster…')
-    shown=[p for p in eligible if search.lower() in p['name'].lower() and not (high and re.fullmatch(r'NPC\d+',p['name']))]
-    selected_key=f'hl3_selected_{room}'
+    setup_key=f'hl31_setup_{sid}'
+    selected_key=f'hl31_selected_{room}'
     selected=st.session_state.get(selected_key)
     if selected not in {p['id'] for p in eligible}:selected=None
-    cols=st.columns(4)
-    for i,p in enumerate(shown):
-        with cols[i%4]:
-            if st.button(('✓ ' if selected==p['id'] else '')+p['name'],key=f'hl3_pick_{room}_{p["id"]}',use_container_width=True):
-                st.session_state[selected_key]=p['id'];st.rerun()
-    selected=st.session_state.get(selected_key)
-    if selected and selected in byid:st.info('Selected: '+byid[selected]['name']+' — tap a seat.')
-    if high:
-        st.caption('NPC seats are placeholders only; their actions are not used to estimate opponent tendencies.')
-        npc_ids=[next(p['id'] for p in eligible if p['name']==f'NPC{i}') for i in range(1,10)]
-        if st.button('Fill empty seats with NPCs',key=f'hl3_fill_{sid}'):
-            used=set(x['player_id'] for x in ss.values() if x['player_id'])
-            for seat in range(1,10):
-                if not ss[seat]['player_id']:
-                    pid=next((p for p in npc_ids if p not in used),None)
-                    if pid:assign(c,sid,seat,pid);used.add(pid)
+    if setup_key not in st.session_state:st.session_state[setup_key]=not any(r['player_id'] for r in ss.values())
+    setup=st.session_state[setup_key]
+    st.markdown("""<style>
+    /* The seating area MUST remain horizontal on mobile. Target only our keyed table. */
+    .st-key-mct31_table [data-testid="stHorizontalBlock"] {display:flex!important;flex-wrap:nowrap!important;gap:4px!important;align-items:center!important;}
+    .st-key-mct31_table [data-testid="column"] {min-width:0!important;width:0!important;flex:1 1 0!important;padding:0!important;}
+    .st-key-mct31_table .stButton button {min-height:53px!important;padding:3px 1px!important;font-size:clamp(9px,2.3vw,12px)!important;line-height:1.2!important;white-space:normal!important;overflow-wrap:anywhere!important;border-radius:9px!important;background:#236c55!important;color:#fff!important;border:1px solid #86a999!important;}
+    .st-key-mct31_table .stButton button:hover {background:#3b8a6e!important;}
+    .st-key-mct31_table {background:radial-gradient(ellipse,#207759,#0e4636);border:4px solid #855b37;border-radius:70px;padding:12px 8px;margin:8px 0 12px;}
+    .st-key-mct31_table [data-testid="stMarkdownContainer"] p {margin:0!important;}
+    .st-key-mct31_table .mct31-center {text-align:center;color:#e5fff1;font-size:12px;font-weight:750;letter-spacing:.6px;padding:12px 0;}
+    @media(max-width:640px){.st-key-mct31_table{border-radius:40px;padding:8px 4px}.st-key-mct31_table .stButton button{min-height:48px!important;font-size:10px!important}}
+    </style>""",unsafe_allow_html=True)
+
+    if setup:
+        st.markdown('#### Set up table')
+        st.caption('Choose a player, then tap the seat. When finished, Start Logging hides the roster.')
+        search=st.text_input('Find player',key=f'hl31_search_{room}',placeholder='Search roster…')
+        shown=[p for p in eligible if search.casefold() in p['name'].casefold() and not (high and re.fullmatch(r'NPC\d+',p['name']))]
+        # A selectbox is much more compact than a grid of dozens of buttons on mobile.
+        options=[None]+[p['id'] for p in shown]
+        current=selected if selected in options else None
+        choice=st.selectbox('Player to seat',options,index=options.index(current),
+            format_func=lambda pid:'Select player…' if pid is None else byid[pid]['name'],key=f'hl31_player_{room}')
+        st.session_state[selected_key]=choice
+        selected=choice
+        with st.expander('Add new player'):
+            with st.form(f'hl31_new_{room}'):
+                name=st.text_input('Player name or nickname')
+                if st.form_submit_button('Add'):
+                    try:
+                        pid=new_player(c,canonical_player_name(name),room)
+                        st.session_state[selected_key]=pid
+                        st.rerun()
+                    except ValueError as exc:st.error(str(exc))
+        if high and st.button('Fill remaining seats with NPCs',key=f'hl31_npc_{sid}'):
+            used={r['player_id'] for r in ss.values() if r['player_id']}
+            npc=[p['id'] for p in eligible if re.fullmatch(r'NPC\d+',p['name'])]
+            for n in range(1,10):
+                if not ss[n]['player_id']:
+                    pid=next((x for x in npc if x not in used),None)
+                    if pid:record_seat_change(c,sid,n,'assign',pid);used.add(pid)
             st.rerun()
-    st.markdown("""<style>.mct3felt{background:radial-gradient(ellipse,#21785a,#104b39);color:#f5fff9;text-align:center;border:5px solid #6d4930;border-radius:95px;padding:26px 8px;margin:3px 0;font-weight:750;letter-spacing:1px}</style>""",unsafe_allow_html=True)
-    def seat_button(s):
-        pid=ss[s]['player_id']
-        name=byid[pid]['name'] if pid in byid else '+ Empty'
-        label=f'S{s} · {name}'+(' (OUT)' if pid and not ss[s]['active'] else '')
-        if st.button(label,key=f'hl3_seat_{sid}_{s}',use_container_width=True):
-            if selected:
-                assign(c,sid,s,selected);st.rerun()
-            st.session_state['hl3_manage']=s;st.rerun()
-    top=st.columns(4)
-    for col,seat in zip(top,[9,1,2,3]):
-        with col:seat_button(seat)
-    mid=st.columns([1,2,1])
-    with mid[0]:seat_button(8)
-    with mid[1]:st.markdown('<div class="mct3felt">MCT<br>'+('HIGH STAKES' if high else 'MONTANA CASH')+'<br>HANDLOGGER</div>',unsafe_allow_html=True)
-    with mid[2]:seat_button(4)
-    bottom=st.columns(3)
-    for col,seat in zip(bottom,[7,6,5]):
-        with col:seat_button(seat)
-    if selected:
-        if st.button('Done assigning / manage seats',key=f'hl3_done_{sid}'):
-            st.session_state[selected_key]=None;st.rerun()
     else:
-        managed=st.session_state.get('hl3_manage')
-        if managed in range(1,10):
-            with st.expander(f'Seat {managed} controls',expanded=True):
-                a,b=st.columns(2)
-                if a.button('Empty seat',key='hl3_empty'):
-                    assign(c,sid,managed,None);st.session_state.hl3_manage=None;st.rerun()
-                if b.button('Toggle sit out',key='hl3_out'):
-                    toggle_dealt(c,sid,managed);st.session_state.hl3_manage=None;st.rerun()
-    with st.expander('Add new player'):
-        with st.form(f'hl3_new_{room}'):
-            name=st.text_input('Player name or nickname')
-            if st.form_submit_button('Add and select'):
-                try:
-                    pid=new_player(c,canonical_player_name(name),room)
-                    st.session_state[selected_key]=pid;st.rerun()
-                except ValueError as exc:st.error(str(exc))
-    active=[s for s in range(1,10) if ss[s]['player_id'] and ss[s]['active']]
-    st.caption(f'{len(active)} dealt in · {sum(bool(r["player_id"]) for r in ss.values())} seated')
-    button=st.selectbox('Dealer button (optional)',[None]+active,
-        index=([None]+active).index(session['button_seat']) if session['button_seat'] in active else 0,
-        format_func=lambda s:'Unknown / infer from hand' if s is None else f'Seat {s} · {byid[ss[s]["player_id"]]["name"]}',key=f'hl3_button_{sid}')
-    if button!=session['button_seat']:
-        c.execute('UPDATE sessions SET button_seat=? WHERE id=?',(button,sid));c.commit()
-    st.markdown('### 2 · Enter hand')
-    st.caption('Example: Garrett BTN opened 2500. NPC1 BB called. Flop Kh 8d 4c. NPC1 checked. Garrett bet 1800.')
-    raw=st.text_area('Poker shorthand',height=145,key=f'hl3_raw_{room}',placeholder='Type or dictate hand actions…')
+        if st.button('Edit lineup',key=f'hl31_editlineup_{sid}'):
+            st.session_state[setup_key]=True;st.rerun()
+
+    def seat_label(n):
+        r=ss[n];pid=r['player_id']
+        name=byid[pid]['name'] if pid in byid else 'Empty'
+        if name=='Garrett Adelstein':name='Garrett'
+        if name=='Andrew Robl':name='Robl'
+        if name=='Linus Loeliger':name='Linus'
+        if name=='Matt Berkey':name='Berkey'
+        if name=='Patrick Antonius':name='Antonius'
+        # Labels use short lines to fit narrow mobile screens.
+        name=name[:12]
+        stack='' if high or r['stack_estimate'] is None else '\n$'+f'{r["stack_estimate"]:,.0f}'
+        btn=' D' if session['button_seat']==n else ''
+        return f'{n}{btn} · {name}{stack}'
+
+    def seat_btn(n):
+        if st.button(seat_label(n),key=f'hl31_seat_{sid}_{n}',use_container_width=True):
+            if setup and selected:
+                record_seat_change(c,sid,n,'assign',selected)
+            else:
+                st.session_state[f'hl31_manage_{sid}']=n
+            st.rerun()
+
+    # Fixed horizontal rows, styled so Streamlit cannot stack them on mobile.
+    with st.container(key='mct31_table'):
+        top=st.columns(4,gap='small')
+        for col,n in zip(top,[9,1,2,3]):
+            with col:seat_btn(n)
+        mid=st.columns([1,2,1],gap='small')
+        with mid[0]:seat_btn(8)
+        with mid[1]:st.markdown('<div class="mct31-center">MCT<br>'+('HIGH STAKES' if high else 'MONTANA CASH')+'</div>',unsafe_allow_html=True)
+        with mid[2]:seat_btn(4)
+        bottom=st.columns(3,gap='small')
+        for col,n in zip(bottom,[7,6,5]):
+            with col:seat_btn(n)
+
+    managed=st.session_state.get(f'hl31_manage_{sid}')
+    if managed in range(1,10):
+        r=ss[managed];pid=r['player_id']
+        with st.container(border=True):
+            st.markdown(f'**Seat {managed} · {byid[pid]["name"] if pid in byid else "Empty"}**')
+            if not high and pid:
+                stack=st.number_input('Estimated stack ($)',min_value=0.0,max_value=100000000.0,
+                    value=float(r['stack_estimate'] or 0),step=25.0,key=f'hl31_stack_{sid}_{managed}_{pid}')
+                if st.button('Save stack estimate',key=f'hl31_savestack_{sid}_{managed}',type='primary'):
+                    record_seat_change(c,sid,managed,'stack',new_stack=stack)
+                    st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
+                if st.button('Mark busted ($0)',key=f'hl31_bust_{sid}_{managed}'):
+                    record_seat_change(c,sid,managed,'stack',new_stack=0)
+                    st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
+            if st.button('Empty seat / player left',key=f'hl31_empty_{sid}_{managed}'):
+                record_seat_change(c,sid,managed,'empty')
+                st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
+            st.caption('To replace a player: Edit lineup → select replacement → tap this seat. Old stack is archived.')
+            if st.button('Close seat controls',key=f'hl31_close_{sid}_{managed}'):
+                st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
+
+    active=[n for n in range(1,10) if ss[n]['player_id'] and ss[n]['active']]
+    if setup:
+        button=st.selectbox('Dealer button (optional)',[None]+active,
+            index=([None]+active).index(session['button_seat']) if session['button_seat'] in active else 0,
+            format_func=lambda n:'Unknown' if n is None else f'Seat {n} · {byid[ss[n]["player_id"]]["name"]}',key=f'hl31_button_{sid}')
+        if button!=session['button_seat']:
+            c.execute('UPDATE sessions SET button_seat=? WHERE id=?',(button,sid));c.commit()
+        if st.button('Start Logging',type='primary',use_container_width=True,key=f'hl31_start_{sid}'):
+            st.session_state[setup_key]=False;st.session_state.pop(f'hl31_manage_{sid}',None);st.rerun()
+    else:
+        st.caption(f'{len(active)} active seats · tap a seat to '+('manage player' if high else 'update stack, bust, or replace player'))
+        if st.button('Move dealer button',key=f'hl31_movebutton_{sid}'):
+            if active:
+                prior=session['button_seat']
+                nxt=active[(active.index(prior)+1)%len(active)] if prior in active else active[0]
+                c.execute('UPDATE sessions SET button_seat=? WHERE id=?',(nxt,sid));c.commit();st.rerun()
+
+    # Table is ALWAYS directly above notes, including after setup is complete.
+    st.markdown('#### Hand notes')
+    raw=st.text_area('Poker shorthand',height=145,key=f'hl31_raw_{room}',
+        placeholder='Garrett BTN opens 2500. NPC1 BB calls. Flop Kh 8d 4c. NPC1 checks…' if high else
+        'Trevor opens $12. Brian calls BTN. Flop Ks 8d 4h. Trevor bets $20…')
     if st.button('Preview hand',type='primary',disabled=not raw.strip(),use_container_width=True):
-        parsed=parse_v2(raw,eligible,{s:r['player_id'] for s,r in ss.items() if r['active']},button)
-        parsed.update({'room':room,'table_snapshot':{str(s):{'player_id':r['player_id'],
-            'name':byid[r['player_id']]['name'],'dealt_in':bool(r['active'])}
-            for s,r in ss.items() if r['player_id']},'featured_player_ids':[
+        parsed=parse_v2(raw,eligible,{n:r['player_id'] for n,r in ss.items() if r['active']},session['button_seat'])
+        parsed.update({'room':room,'table_snapshot':{str(n):{'player_id':r['player_id'],
+            'name':byid[r['player_id']]['name'],'dealt_in':bool(r['active']),
+            'stack_estimate':None if high else r['stack_estimate']}
+            for n,r in ss.items() if r['player_id']},'featured_player_ids':[
             r['player_id'] for r in ss.values() if r['player_id'] and
             not re.fullmatch(r'NPC\d+',byid[r['player_id']]['name'])]})
-        st.session_state['hl3_preview']={'sid':sid,'text':raw,'parsed':parsed}
-    preview=st.session_state.get('hl3_preview')
-    if preview and preview['sid']==sid:
-        st.markdown('### 3 · Review and save')
-        if preview['text']!=raw:st.warning('Hand text changed; preview again before saving.')
+        st.session_state[f'hl31_preview_{sid}']={'text':raw,'parsed':parsed}
+    preview=st.session_state.get(f'hl31_preview_{sid}')
+    if preview:
+        if preview['text']!=raw:st.warning('Notes changed. Preview again before saving.')
         else:
-            if preview['parsed']['events']:st.dataframe(preview['parsed']['events'],use_container_width=True,hide_index=True)
+            if preview['parsed']['events']:st.dataframe(preview['parsed']['events'],hide_index=True,use_container_width=True)
             for warning in preview['parsed']['warnings']:st.warning(warning)
             if st.button('Save hand → Hand Library + Study Index',type='primary',use_container_width=True):
                 hid=save_hand(c,sid,raw,preview['parsed'],'High-stakes study' if high else 'Live observation',True)
                 count=make_decisions(c,hid,preview['parsed'])
-                st.session_state.pop('hl3_preview',None)
-                st.success(f'Saved hand {hid[:8]} · {count} observed decisions indexed.')
-    st.markdown('### 4 · Hand Library')
-    hands=c.execute("""SELECT h.* FROM hands h JOIN sessions s ON s.id=h.session_id
-        WHERE s.room=? ORDER BY h.created_at DESC LIMIT 100""",(room,)).fetchall()
-    st.caption(f'{len(hands)} recent hands in {room}')
-    for h in hands[:15]:
-        with st.expander(f'{h["created_at"][:16]} · {h["raw_text"][:85]}'):
-            st.write(h['raw_text'])
-            parsed=json.loads(h['parsed_json'])
-            if parsed.get('events'):st.dataframe(parsed['events'],hide_index=True,use_container_width=True)
-    st.download_button('Download HandLogger JSON backup',export_v2(c),
-        file_name='mct_handlogger_rev3_backup.json',mime='application/json',use_container_width=True)
-    with st.expander('Session controls / storage limitations'):
-        if st.button('Start new table session',key=f'hl3_newsession_{sid}'):
+                st.session_state.pop(f'hl31_preview_{sid}',None)
+                st.success(f'Saved hand {hid[:8]} · {count} decisions indexed.')
+    with st.expander('Hand Library / backups / session controls'):
+        hands=c.execute("""SELECT h.* FROM hands h JOIN sessions s ON s.id=h.session_id
+            WHERE s.room=? ORDER BY h.created_at DESC LIMIT 100""",(room,)).fetchall()
+        st.caption(f'{len(hands)} recent hands')
+        for h in hands[:15]:
+            with st.expander(f'{h["created_at"][:16]} · {h["raw_text"][:70]}'):
+                st.write(h['raw_text'])
+        st.download_button('Download JSON backup (includes stack history)',export_31(c),
+            file_name='mct_handlogger_rev3_1_backup.json',mime='application/json',use_container_width=True)
+        if st.button('Start new table session',key=f'hl31_newsession_{sid}'):
             c.execute('UPDATE sessions SET closed_at=? WHERE id=?',(utc(),sid));c.commit();st.rerun()
-        st.warning('Streamlit Community Cloud local SQLite is not durable. Export JSON backups. Automatic CASH LABS, LeakExploitFinder, and Supabase integration is not implemented.')
-        st.caption('NPCs are anonymous placeholders, not real opponents. The parser does not infer missing actions or establish reliable population statistics.')
+        st.warning('Local SQLite on Streamlit Community Cloud is temporary. Download backups. Supabase/CASH LABS/LeakExploitFinder automatic synchronization is not yet implemented.')
     c.close()

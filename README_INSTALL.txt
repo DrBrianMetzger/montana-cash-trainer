@@ -1,34 +1,28 @@
-MONTANA CASH GAME TRAINER — HANDLOGGER REV 3.0
+MCT HANDLOGGER REV 3.1 — INSTALLATION
+====================================
+1. Download and extract MCT_HandLogger_Rev_3_1.zip.
+2. In the existing Montana Cash Game Trainer GitHub repository, replace handlogger.py with the supplied handlogger.py.
+3. Do not replace app.py if it already imports and calls render_handlogger().
+4. Commit the change and wait for Streamlit Community Cloud to redeploy.
+5. Open HandLogger and verify the title reads "Rev 3.1".
+6. Choose a room. Select a player from the compact picker and tap the intended seat.
+7. Set dealer button if desired; press Start Logging.
+8. The table remains above hand notes. Tap a Montana seat to update its estimated stack or mark a bust.
+9. For player replacement, choose Edit lineup, select replacement player, then tap the seat.
+10. Export a JSON backup regularly from the Hand Library / backups expander.
 
-INSTALL
-1. Download and unzip the Rev 3.0 archive.
-2. Open your existing Montana Cash Game Trainer GitHub repository.
-3. Upload/replace handlogger.py in the same folder as app.py.
-4. Commit. Streamlit will redeploy from GitHub.
-5. Open the HandLogger page and confirm 'Rev 3.0' appears.
-
-No app.py changes required IF your existing app.py already imports and invokes handlogger.render_handlogger().
-Do not upload the test files unless you want them in your repository.
-
-WHAT CHANGED
-- Room choices: Helena, Cat's Paw, Zebra, LiveHighStakes, OnlineHighStakes.
-- 33 named Cat's Paw regulars, plus crossover Trevor (34 visible).
-- Zebra Rio and TyRoderick, with room-specific roster filtering.
-- Live and online high-stakes featured-player rosters, aliases consolidated.
-- Select player first, then tap seat on interactive 9-seat table.
-- Empty seats may be filled with NPC1–NPC9 in high-stakes rooms.
-- NPC actions can be parsed but do not generate named-player study decision records.
-- Removed video title, video URL and timestamp entry from the Rev 3 UI.
-- Existing database records are preserved via additive schema changes.
-- Poker shorthand preview, save, hand library, JSON export.
-
-LIMITATIONS
-- Streamlit Community Cloud SQLite is ephemeral; export JSON backups.
-- No automatic integration with CASH LABS, LeakExploitFinder, or Supabase yet.
-- NPCs are generic placeholders, not a modeled poker opponent AI.
-- Parsing is conservative and beta; review every parsed hand.
-- Previous High Stakes room sessions remain in the database but the new room picker separates future sessions.
+NOTES
+- All 33 Cat's Paw players and the Zebra, Helena, LiveHighStakes, and OnlineHighStakes rosters are preserved.
+- High Stakes stack estimates are not required. NPCs can fill unknown opponents.
+- Stack history is stored in the new seat_changes SQLite table; previous data is not deleted.
+- Seat numbers stay fixed. Dealer button can be moved from the logging view.
+- The new compact layout uses CSS to prevent Streamlit columns from stacking on mobile. Actual mobile-browser rendering has not been tested in this environment; please verify on your phone.
+- Local SQLite on Streamlit Community Cloud is not durable; export backups. Supabase and automatic CASH LABS/LeakExploitFinder synchronization remain future work.
 
 TESTS
-Run: python -m unittest -q test_handlogger_rev2 test_rev3
-Eight tests passed in development.
+python -m unittest discover -p 'test*.py' -v
+
+FILES
+handlogger.py — drop-in Streamlit module
+README_INSTALL.txt — these instructions
+test_handlogger_rev2.py, test_rev3.py, test_rev31.py — automated tests
