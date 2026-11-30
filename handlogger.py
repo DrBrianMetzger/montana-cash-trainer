@@ -547,7 +547,7 @@ def parse_with_seat_anchor(raw, known, seat_map):
 
 
 def render_handlogger():
-    st.markdown('**♠ HandLogger · 4.1 Corrected**')
+    st.markdown('**♠ HandLogger · 4.2**')
     st.markdown("""<style>
     /* HandLogger 4.1 mobile density: Streamlit native controls remain functional. */
     div[data-testid="stMainBlockContainer"] {padding-top:.55rem}
@@ -645,23 +645,6 @@ def render_handlogger():
             st.session_state[selected_key]=chosen
             st.session_state[f'hl40_quick_mode_{sid}']=None
         # No second search field or redundant selection widget.
-        with st.expander('Add new player'):
-            with st.form(f'hl32_new_{room}'):
-                name=st.text_input('Player name or nickname')
-                if st.form_submit_button('Add player'):
-                    try:
-                        pid=new_player(c,canonical_player_name(name),room)
-                        st.session_state[selected_key]=pid
-                        st.rerun()
-                    except ValueError as exc:st.error(str(exc))
-        if st.button('Fill NPCs',key=f'hl32_npcs_{sid}'):
-            used={r['player_id'] for r in ss.values() if r['player_id']}
-            npcs=[p['id'] for p in eligible if re.fullmatch(r'NPC\d+',p['name'])]
-            for n in range(1,10 if nine else 9):
-                if not ss[n]['player_id']:
-                    pid=next((x for x in npcs if x not in used),None)
-                    if pid:record_seat_change(c,sid,n,'assign',pid);used.add(pid)
-            st.rerun()
     else:
         if st.button('✎ Seats',key=f'hl32_edit_{sid}'):
             st.session_state[setup_key]=True;st.rerun()
@@ -701,10 +684,13 @@ def render_handlogger():
         dealer='<div class="mct-hl-dealer">♟ LIVE DEALER · FIXED</div>' if not high else ''
         st.markdown(felt+dealer,unsafe_allow_html=True)
 
-    if setup:seat_diagram()
     # Native control is intentionally outside the visual: st.pills wraps on
     # narrow phones and avoids the huge/overflowing st.columns seat buttons.
     visible=list(range(1,10 if nine else 9))
+    if st.session_state.pop(f'hl42_reset_pick_{sid}',False):
+        st.session_state.pop(f'hl33_pick_{sid}',None)
+        st.session_state.pop(f'hl33_last_pick_{sid}',None)
+    if setup:st.caption('Assign seat · tap S1–S9 directly below the player selector')
     seat_choice=(st.pills('Seat',
                          options=visible,format_func=lambda n:f'S{n}',
                          selection_mode='single',key=f'hl33_pick_{sid}',label_visibility='collapsed')
@@ -717,14 +703,35 @@ def render_handlogger():
         quick_mode=st.session_state.get(f'hl40_quick_mode_{sid}')
         if setup and quick_mode=='EMPTY':
             record_seat_change(c,sid,seat_choice,'empty')
+            st.session_state[f'hl42_reset_pick_{sid}']=True
             st.rerun()
         elif setup and (quick_mode or selected):
             record_seat_change(c,sid,seat_choice,'assign',quick_mode or selected)
+            st.session_state[f'hl42_reset_pick_{sid}']=True
             st.rerun()
         else:
             st.session_state[f'hl32_manage_{sid}']=seat_choice
             st.rerun()
 
+    if setup:seat_diagram()
+    if setup:
+        with st.expander('Add new player',expanded=False):
+            with st.form(f'hl32_new_{room}'):
+                name=st.text_input('Player name or nickname')
+                if st.form_submit_button('Add player'):
+                    try:
+                        pid=new_player(c,canonical_player_name(name),room)
+                        st.session_state[selected_key]=pid
+                        st.rerun()
+                    except ValueError as exc:st.error(str(exc))
+        if st.button('Fill NPCs',key=f'hl32_npcs_{sid}'):
+            used={r['player_id'] for r in ss.values() if r['player_id']}
+            npcs=[p['id'] for p in eligible if re.fullmatch(r'NPC\d+',p['name'])]
+            for n in range(1,10 if nine else 9):
+                if not ss[n]['player_id']:
+                    pid=next((x for x in npcs if x not in used),None)
+                    if pid:record_seat_change(c,sid,n,'assign',pid);used.add(pid)
+            st.rerun()
     managed=st.session_state.get(f'hl32_manage_{sid}')
     if setup and managed in range(1,10) and (nine or managed!=9):
         r=ss[managed];pid=r['player_id']
@@ -781,8 +788,12 @@ def render_handlogger():
     events_key=prefix+'actions'
     if events_key not in st.session_state:st.session_state[events_key]=[]
     action_log=st.session_state[events_key]
-    button_hint=st.selectbox('D',[None]+list(seat_map),
-        format_func=lambda n:'D ?' if n is None else f'D S{n}',key=prefix+'button_hint',label_visibility='collapsed')
+    with st.expander('Dealer / positions',expanded=False):
+        button_hint=st.selectbox('Dealer button',[None]+list(seat_map),
+            format_func=lambda n:'Unknown' if n is None else f'Seat {n}',
+            key=prefix+'button_hint',label_visibility='collapsed')
+    # Persist the last dealer selection even while the control is collapsed.
+    button_hint=st.session_state.get(prefix+'button_hint')
     position_by_id={}
     if button_hint is not None and len(seat_map)>=2:
         position_by_id,_=positions(seat_map,button_hint)
@@ -835,7 +846,7 @@ def render_handlogger():
                 pid=seat_map[n]
                 action_log.append({'type':'action','street':stage,'seat':n,'player_id':pid,
                     'player':byid[pid]['name'],'position':position_by_id.get(pid),'action':'fold',
-                    'amount':None,'inferred':True,'capture_version':'4.1'})
+                    'amount':None,'inferred':True,'capture_version':'4.2'})
             st.session_state[events_key]=action_log
             next_street={'preflop':'flop','flop':'turn','turn':'river'}.get(stage)
             if next_street:st.session_state[prefix+'next_stage']=next_street
