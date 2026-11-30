@@ -1,0 +1,2 @@
+# Rev 3.5 installation
+Back up hands. Replace only root handlogger.py with the file in this ZIP. Commit and wait for Streamlit. Select room, assign seats, Start Logging. Set amount before tapping action. Deal next street switches to cards. Hand settings supports configurable blinds, straddle and cap metadata. High stakes defaults to 100/200 uncapped. Existing SQLite storage retained. No Supabase sync, pot accounting or structured showdown; use notes. Mobile UI not tested. Old unfinished drafts are not migrated.

@@ -545,7 +545,7 @@ def parse_with_seat_anchor(raw, known, seat_map):
 
 
 def render_handlogger():
-    st.header('♠ HandLogger · Rev 3.4')
+    st.header('♠ HandLogger · Rev 3.5')
     c=connect(); upgrade_31(c)
     room=st.selectbox('Room', ROOMS_V3, key='hl32_room')
     high=room in ('LiveHighStakes','OnlineHighStakes')
@@ -627,6 +627,28 @@ def render_handlogger():
     elif nine:
         st.caption('9-seat layout · edit table to change')
 
+    # Structured entries are authoritative. Free text is optional supplementary evidence.
+    # Widget values are never overwritten after rendering; reset keys on the NEXT rerun.
+    prefix=f'hl35_{sid}_'
+    if st.session_state.pop(prefix+'reset_pending',False):
+        for k in list(st.session_state):
+            if k.startswith(prefix) and k not in (prefix+'saved_notice',):
+                st.session_state.pop(k,None)
+    if st.session_state.get(prefix+'saved_notice'):
+        st.success(st.session_state.pop(prefix+'saved_notice'))
+
+    board_key=prefix+'board'
+    board=st.session_state.setdefault(board_key,['']*5)
+    events_key=prefix+'actions'
+    action_log=st.session_state.setdefault(events_key,[])
+    stage=st.session_state.setdefault(prefix+'stage','preflop')
+    mode=st.session_state.setdefault(prefix+'mode','actions')
+    seat_map={n:r['player_id'] for n,r in ss.items() if (nine or n!=9) and r['active'] and r['player_id']}
+    actor_key=prefix+'actor_seat'
+    if st.session_state.get(actor_key) not in seat_map:
+        st.session_state[actor_key]=next(iter(seat_map),None)
+    actor=st.session_state[actor_key]
+
     def short_name(name):
         return {'Garrett Adelstein':'Garrett','Andrew Robl':'Robl',
             'Linus Loeliger':'Linus','Matt Berkey':'Berkey',
@@ -647,10 +669,12 @@ def render_handlogger():
         for n,(x,y) in coords.items():
             r=ss[n];pid=r['player_id']
             name=short_name(byid[pid]['name']) if pid in byid else 'Empty'
-            stack='' if high or r['stack_estimate'] is None else f'${r["stack_estimate"]:,.0f}'
-            badges.append(f'<div class="mct-hl-seat" style="left:{x}%;top:{y}%">'
+            stack='' if r['stack_estimate'] is None else f'${r["stack_estimate"]:,.0f}'
+            badges.append(f'<div class="mct-hl-seat" style="left:{x}%;top:{y}%;background:{"#a77b2e" if n==actor else "#182d31"}">'
                           f'<b>S{n} {html.escape(name)}</b><i>{html.escape(stack)}</i></div>')
-        felt='<div class="mct-hl-felt">'+''.join(badges)+ '<div class="mct-hl-center">MCT</div></div>'
+        symbols={'s':'♠','h':'♥','c':'♣','d':'♦'}
+        cards=' '.join(f'<span style="background:white;color:{"#c22" if v[1] in "hd" else "#111"};padding:4px;border-radius:3px">{v[0]}{symbols[v[1]]}</span>' for v in board if v)
+        felt='<div class="mct-hl-felt">'+''.join(badges)+ '<div class="mct-hl-center">'+(cards or 'MCT')+'</div></div>' 
         dealer='<div class="mct-hl-dealer">♟ LIVE DEALER · FIXED</div>' if not high else ''
         st.markdown(felt+dealer,unsafe_allow_html=True)
 
@@ -658,26 +682,23 @@ def render_handlogger():
     # Native control is intentionally outside the visual: st.pills wraps on
     # narrow phones and avoids the huge/overflowing st.columns seat buttons.
     visible=list(range(1,10 if nine else 9))
-    seat_choice=st.pills('Tap seat to assign / edit',
-                         options=visible,format_func=lambda n:f'S{n}',
-                         selection_mode='single',key=f'hl33_pick_{sid}')
-    pick_key=f'hl33_last_pick_{sid}'
-    if seat_choice is None:
-        st.session_state[pick_key]=None
-    elif seat_choice!=st.session_state.get(pick_key):
-        st.session_state[pick_key]=seat_choice
-        if setup and selected:
-            record_seat_change(c,sid,seat_choice,'assign',selected)
+    if setup:
+        seat_choice=st.pills('Assign / edit seat',visible,format_func=lambda n:f'S{n}',key=f'hl35_setup_pick_{sid}')
+        if seat_choice is not None and seat_choice!=st.session_state.get(f'hl35_last_{sid}'):
+            st.session_state[f'hl35_last_{sid}']=seat_choice
+            if selected:record_seat_change(c,sid,seat_choice,'assign',selected)
+            else:st.session_state[f'hl32_manage_{sid}']=seat_choice
             st.rerun()
-        else:
-            st.session_state[f'hl32_manage_{sid}']=seat_choice
-            st.rerun()
+    elif seat_map:
+        picked=st.pills('Actor',list(seat_map),default=actor,format_func=lambda n:f'S{n}',key=prefix+'actor_pick',label_visibility='collapsed')
+        if picked is not None and picked!=actor:
+            st.session_state[actor_key]=picked;st.rerun()
 
     managed=st.session_state.get(f'hl32_manage_{sid}')
     if managed in range(1,10) and (nine or managed!=9):
         r=ss[managed];pid=r['player_id']
         with st.expander(f'Seat {managed}: {byid[pid]["name"] if pid in byid else "Empty"} · edit',expanded=True):
-            if not high and pid:
+            if pid:
                 stack=st.number_input('Estimated stack ($)',min_value=0.0,max_value=100000000.0,
                     value=float(r['stack_estimate'] or 0),step=25.0,
                     key=f'hl32_stack_{sid}_{managed}_{pid}')
@@ -703,95 +724,70 @@ def render_handlogger():
             st.session_state.pop(f'hl32_manage_{sid}',None)
             st.rerun()
 
-    # Structured entries are authoritative. Free text is optional supplementary evidence.
-    # Widget values are never overwritten after rendering; reset keys on the NEXT rerun.
-    prefix=f'hl34_{sid}_'
-    if st.session_state.pop(prefix+'reset_pending',False):
-        for k in list(st.session_state):
-            if k.startswith(prefix) and k not in (prefix+'saved_notice',):
-                st.session_state.pop(k,None)
-    if st.session_state.get(prefix+'saved_notice'):
-        st.success(st.session_state.pop(prefix+'saved_notice'))
-
-    st.markdown('#### Board · Flop / Turn / River')
-    st.caption('PokerCruncher-style: select rank, then suit. Each card fills the next slot. Tap a slot to correct it.')
-    board_key=prefix+'board'
-    if board_key not in st.session_state:st.session_state[board_key]=['','','','','']
-    board=list(st.session_state[board_key])
-    target_key=prefix+'target'
-    if target_key not in st.session_state:st.session_state[target_key]=next((i for i,v in enumerate(board) if not v),4)
-    target=st.session_state[target_key]
-    def card_label(i):
-        card=board[i]
-        symbol={'s':'♠','h':'♥','d':'♦','c':'♣'}
-        return f'{card[0]}{symbol[card[1]]}' if len(card)==2 else '＋'
-    # No wide Streamlit columns: native pills wrap on small screens.
-    st.pills('Flop (3)',[0,1,2],format_func=lambda i:f'{i+1}: {card_label(i)}',
-             selection_mode='single',key=prefix+'flop_pick',on_change=None)
-    flop_pick=st.session_state.get(prefix+'flop_pick')
-    st.pills('Turn (1) · River (1)',[3,4],format_func=lambda i:('Turn' if i==3 else 'River')+': '+card_label(i),
-             selection_mode='single',key=prefix+'later_pick')
-    later_pick=st.session_state.get(prefix+'later_pick')
-    # Selecting an existing card slot is deliberate; track last selection to avoid rerun loops.
-    choice=flop_pick if flop_pick is not None and flop_pick!=st.session_state.get(prefix+'flop_last') else later_pick if later_pick is not None and later_pick!=st.session_state.get(prefix+'later_last') else None
-    if choice is not None:st.session_state[target_key]=choice;target=choice
-    st.session_state[prefix+'flop_last']=flop_pick
-    st.session_state[prefix+'later_last']=later_pick
-    ranks=list('AKQJT98765432')
-    rank=st.pills('Rank',ranks,selection_mode='single',default='A',key=prefix+'rank')
-    # Separate suit buttons permit repeated suit selections (e.g., two spades in a row).
-    suit_options=[('♠','s'),('♥','h'),('♣','c'),('♦','d')]
-    st.caption('Tap a suit to place the selected rank into the highlighted slot.')
-    suit_cols=st.columns(4,gap='small')
-    for col,(symbol,suit_code) in zip(suit_cols,suit_options):
-        with col:
-            if st.button(symbol,key=prefix+'suit_'+suit_code,use_container_width=True):
-                candidate=(rank or 'A')+suit_code
-                if candidate in [v for i,v in enumerate(board) if i!=target]:
-                    st.error('Duplicate card: '+candidate+' is already on the board.')
-                else:
-                    board[target]=candidate
-                    st.session_state[board_key]=board
-                    st.session_state[target_key]=next((i for i in range(target+1,5) if not board[i]),next((i for i,v in enumerate(board) if not v),4))
-                    st.rerun()
-    if st.button('Clear board',key=prefix+'clear_board'):
-        st.session_state[board_key]=['']*5;st.session_state[target_key]=0;st.rerun()
-    board=list(st.session_state[board_key])
-    st.caption('Board: '+' | '.join(' '.join(board[:3]) or 'Flop —' if i==0 else board[3] or 'Turn —' if i==1 else board[4] or 'River —' for i in range(3)))
-
-    st.markdown('#### Quick betting actions')
-    seat_map={n:r['player_id'] for n,r in ss.items() if (nine or n!=9) and r['active'] and r['player_id']}
-    button_hint=st.selectbox('Button seat for this hand (optional)',[None]+list(seat_map),
-        format_func=lambda n:'Unknown / skip' if n is None else f'Seat {n}',key=prefix+'button_hint')
-    position_by_id={}
-    if button_hint is not None and len(seat_map)>=2:
-        position_by_id,_=positions(seat_map,button_hint)
-    events_key=prefix+'actions'
-    if events_key not in st.session_state:st.session_state[events_key]=[]
-    action_log=st.session_state[events_key]
-    stage=st.segmented_control('Street',['preflop','flop','turn','river'],default='preflop',key=prefix+'street',format_func=lambda x:x.title())
-    seat_options=list(seat_map)
-    if not seat_options:st.info('Assign at least one player to a seat to record actions.')
+    if setup:
+        c.close();return
+    with st.expander('Hand settings'):
+        button_hint=st.selectbox('Button seat',[None]+list(seat_map),format_func=lambda n:'Unknown' if n is None else f'S{n}',key=prefix+'button_hint')
+        sb=st.number_input('Small blind',min_value=0.0,value=100.0 if high else 1.0,key=prefix+'sb')
+        bb=st.number_input('Big blind',min_value=0.01,value=200.0 if high else 2.0,key=prefix+'bb')
+        straddle=st.number_input('Straddle (optional)',min_value=0.0,key=prefix+'straddle')
+        cap=st.number_input('Pot cap (0 = uncapped; metadata only)',min_value=0.0,value=0.0 if high else 800.0,key=prefix+'cap')
+    position_by_id=positions(seat_map,button_hint)[0] if button_hint in seat_map and len(seat_map)>=2 else {}
+    streets=['preflop','flop','turn','river']
+    slots={'flop':[0,1,2],'turn':[3],'river':[4]}
+    st.caption('  ·  '.join(x.upper() if x==stage else x.title() for x in streets))
+    if mode=='cards':
+        target=st.session_state.get(prefix+'target',next((i for i in slots[stage] if not board[i]),slots[stage][0]))
+        st.caption(f'{stage.title()} · card {target+1}')
+        rank=st.pills('Rank',list('AKQJT98765432'),default='A',key=prefix+'rank',label_visibility='collapsed') or 'A'
+        options=[rank+x for x in 'shcd' if rank+x not in [v for i,v in enumerate(board) if i!=target]]
+        def place_card():
+            candidate=st.session_state.get(prefix+'card_pick')
+            if candidate in options:
+                board[target]=candidate
+                remaining=[i for i in slots[stage] if not board[i]]
+                if remaining:st.session_state[prefix+'target']=remaining[0]
+                else:st.session_state[prefix+'mode']='actions';st.session_state.pop(prefix+'target',None)
+            st.session_state[prefix+'card_pick']=None
+        st.pills('Card',options,format_func=lambda v:v[0]+{'s':'♠','h':'♥','c':'♣','d':'♦'}[v[1]],key=prefix+'card_pick',on_change=place_card,label_visibility='collapsed')
+        if st.button('Back to betting',key=prefix+'back',disabled=not all(board[i] for i in slots[stage])):
+            st.session_state[prefix+'mode']='actions';st.rerun()
     else:
-        chosen=st.selectbox('Actor',seat_options,format_func=lambda n:f'S{n} · {byid[seat_map[n]]["name"]}',key=prefix+'actor')
-        action=st.segmented_control('Action',['limp','fold','check','call','bet','raise','all_in'],default='bet',key=prefix+'action',format_func=lambda x:x.replace('_','-').title())
-        amount=None
-        if action not in ('fold','check','limp'):
-            amount=st.number_input('Amount ($, total bet/raise-to)',min_value=0.0,step=1.0,value=0.0,key=prefix+'amount')
-        if st.button('＋ Record action',type='primary',use_container_width=True,key=prefix+'add_action'):
-            if amount is not None and amount<=0:st.warning('Enter an amount, or choose Check/Fold/Limp.')
-            else:
-                action_log.append({'type':'action','street':stage,'seat':chosen,'player_id':seat_map[chosen],
-                    'player':byid[seat_map[chosen]]['name'],'position':position_by_id.get(seat_map[chosen]),'action':action,
-                    'amount':amount})
-                st.session_state[events_key]=action_log;st.rerun()
-    if action_log:
-        for i,e in enumerate(action_log):
-            st.write(f'{i+1}. {e["street"].title()} · S{e["seat"]} {e["player"]}: {e["action"].replace("_"," ")}' + (f' ${e["amount"]:g}' if e['amount'] is not None else ''))
-        if st.button('↶ Undo last action',key=prefix+'undo'):
-            st.session_state[events_key]=action_log[:-1];st.rerun()
+        st.caption(f'{stage.title()} · '+(f'S{actor} {byid[seat_map[actor]]["name"]}' if actor in seat_map else 'Assign players first'))
+        amount=st.number_input('Amount ($; call paid / raise-to)',min_value=0.0,step=float(bb),key=prefix+'amount')
+        def shortcut():
+            v=st.session_state.get(prefix+'shortcut')
+            if v is not None:st.session_state[prefix+'amount']=float(v)
+            st.session_state[prefix+'shortcut']=None
+        # Callback runs before the next render, so amount widget can be updated safely.
+        st.pills('Quick amount',sorted(set([bb,2.5*bb,3.5*bb,5*bb,7.5*bb,10*bb])),format_func=lambda v:f'${v:,.2f}'.rstrip('0').rstrip('.'),key=prefix+'shortcut',on_change=shortcut,label_visibility='collapsed')
+        def record():
+            action=st.session_state.get(prefix+'action_pick')
+            if action and actor in seat_map:
+                if action in ('bet','raise','call','all_in') and amount<=0:
+                    st.session_state[prefix+'error']='Enter the amount first.'
+                else:
+                    action_log.append({'type':'action','street':stage,'seat':actor,'player_id':seat_map[actor],'player':byid[seat_map[actor]]['name'],'position':position_by_id.get(seat_map[actor]),'action':action,'amount':amount if action in ('bet','raise','call','all_in') else None})
+            st.session_state[prefix+'action_pick']=None
+        st.pills('Action',['fold','check','call','limp','bet','raise','all_in'],format_func=lambda x:x.replace('_','-').title(),key=prefix+'action_pick',on_change=record,disabled=not seat_map,label_visibility='collapsed')
+        if st.session_state.get(prefix+'error'):st.warning(st.session_state.pop(prefix+'error'))
+        if stage!='river':
+            nxt=streets[streets.index(stage)+1]
+            if st.button('Deal '+nxt.title(),type='primary',use_container_width=True,key=prefix+'deal',disabled=stage!='preflop' and not all(board[i] for i in slots[stage])):
+                st.session_state[prefix+'stage']=nxt;st.session_state[prefix+'mode']='cards';st.session_state[prefix+'target']=slots[nxt][0];st.rerun()
+    with st.expander('Correct board / street'):
+        for i,v in enumerate(board):
+            if v and st.button(f'Correct {i+1}: {v}',key=prefix+f'correct{i}'):
+                st.session_state[prefix+'stage']='flop' if i<3 else 'turn' if i==3 else 'river';st.session_state[prefix+'target']=i;st.session_state[prefix+'mode']='cards';st.rerun()
+        jump=st.selectbox('Return to street',streets,index=streets.index(stage),key=prefix+'jump')
+        if st.button('Switch street',key=prefix+'switch'):
+            st.session_state[prefix+'stage']=jump;st.session_state[prefix+'mode']='actions' if jump=='preflop' or all(board[i] for i in slots[jump]) else 'cards';st.session_state.pop(prefix+'target',None);st.rerun()
+    with st.expander(f'Hand history · {len(action_log)} actions'):
+        for e in action_log:st.write(f'{e["street"].title()} · S{e["seat"]} {e["player"]}: {e["action"]}'+(f' ${e["amount"]:g}' if e['amount'] is not None else ''))
+        if action_log and st.button('Undo last action',key=prefix+'undo'):
+            action_log.pop();st.rerun()
 
-    st.markdown('#### Optional quick notes')
+    st.markdown('#### Finish / save hand')
     # Streamlit text_area applies on blur on Android; structured entries do not depend on it.
     raw=st.text_area('Showdown, context or shorthand',height=100,key=prefix+'raw',
         placeholder='SB wins with Q6; S6 shows AK. Or record the whole hand in shorthand.')
@@ -806,10 +802,10 @@ def render_handlogger():
         if any(board[3:]) and not all(board[:3]):warnings.append('Turn/river entered without a complete flop.')
         if board[4] and not board[3]:warnings.append('River entered without a turn.')
         parsed={'events':[e for street in ('preflop','flop','turn','river') for e in ([b for b in board_events if b['street']==street]+[dict(a) for a in action_log if a['street']==street])], 'warnings':warnings,
-            'parser_version':'3.4-structured','complete':False,'room':room,'inferred_button':button_hint,
+            'parser_version':'3.5-structured','complete':False,'stakes':{'sb':sb,'bb':bb,'straddle':straddle,'pot_cap':cap},'room':room,'inferred_button':button_hint,
             'table_snapshot':{str(n):{'player_id':r['player_id'],
                 'name':byid[r['player_id']]['name'],'dealt_in':bool(r['active']),
-                'stack_estimate':None if high else r['stack_estimate']}
+                'stack_estimate':r['stack_estimate']}
                 for n,r in ss.items() if r['player_id'] and (nine or n!=9)},
             'featured_player_ids':[r['player_id'] for n,r in ss.items() if r['player_id'] and (nine or n!=9)
                 and not re.fullmatch(r'NPC\d+',byid[r['player_id']]['name'])]}
@@ -819,7 +815,7 @@ def render_handlogger():
                 legacy=parse_with_seat_anchor(raw,eligible,seat_map)
                 parsed['events']=legacy['events']
                 parsed['warnings']+=legacy['warnings']
-                parsed['parser_version']='3.4-fallback-text-unverified'
+                parsed['parser_version']='3.5-fallback-text-unverified'
                 parsed['unverified']=True
         return parsed
 
