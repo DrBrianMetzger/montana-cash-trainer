@@ -4,7 +4,7 @@ try:
 except ImportError:
     sys.modules["streamlit"]=types.ModuleType("streamlit")
 from pathlib import Path
-from handlogger import (connect,upgrade,players,new_player,start_session,assign,lineup,positions,
+from handlogger import (connect,upgrade,players,new_player,start_session,assign,lineup,positions,room_roster,canonical_player_name,
                         parse_v2,save_hand,make_decisions,export_v2,position_map_for_anchor)
 
 class Rev2Tests(unittest.TestCase):
@@ -16,9 +16,26 @@ class Rev2Tests(unittest.TestCase):
         self.c.close();self.tmp.cleanup()
     def test_seed_and_9_seats(self):
         names={p['name'] for p in players(self.c)}
-        self.assertTrue({'Garrett Adelstein','Andrew Robl','Linus Loeliger','Prodigy'}<=names)
+        self.assertTrue({'Garrett Adelstein','Andrew Robl','Linus Loeliger','PrOdigy'}<=names)
         sid=start_session(self.c,'High Stakes')
         self.assertEqual(len(lineup(self.c,sid)),9)
+    def test_separate_rosters_and_aliases(self):
+        high={p['name'] for p in room_roster(self.c,'High Stakes')}
+        montana={p['name'] for p in room_roster(self.c,"Cat's Paw")}
+        self.assertTrue({'Garrett Adelstein','Andrew Robl','DavyJones','Biluzin','PrOdigy'} <= high)
+        self.assertTrue({'Lisa Bolles','Ildar','WyattD','JoeHockey'} <= montana)
+        self.assertNotIn('Trevor',high)
+        self.assertNotIn('Garrett Adelstein',montana)
+        self.assertEqual(canonical_player_name('Robl'),'Andrew Robl')
+        self.assertEqual(canonical_player_name('LinusLlove'),'Linus Loeliger')
+        self.assertEqual(canonical_player_name('MattBerkey'),'Matt Berkey')
+        self.assertEqual(canonical_player_name('PatrickAntonius'),'Patrick Antonius')
+    def test_high_stakes_alias_parser(self):
+        known=room_roster(self.c,'High Stakes')
+        parsed=parse_v2('PrOdigy opened to 1200. Robl raised to 4200. DavyJones folded.',known,{},None)
+        actions=[e for e in parsed['events'] if e['type']=='action']
+        self.assertEqual([e['player'] for e in actions],['PrOdigy','Andrew Robl','DavyJones'])
+        self.assertEqual(actions[1]['action'],'three_bet')
     def test_anchor_positions(self):
         ids=[new_player(self.c,'Test '+str(i),'High Stakes') for i in range(8)]
         sid=start_session(self.c,'High Stakes')

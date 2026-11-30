@@ -211,9 +211,54 @@ def render_handlogger():
 # replaced without changing the import used by the existing MCT app.py.
 
 HIGH_STAKES_SEED = [
-    'Garrett Adelstein', 'Andrew Robl', 'Linus Loeliger', 'Prodigy',
-    'Matt Berkey', 'Berri Sweet', 'Daniel Cates', 'Tom Dwan',
+    'Garrett Adelstein', 'Andrew Robl', 'Linus Loeliger', 'PrOdigy',
+    'Matt Berkey', 'DavyJones', 'NikAirBall', 'Bill Klein', 'AndyStacks',
+    'TaxHere', 'Biluzin', 'Mariano', 'Wesley', 'Vertucci', 'EWass',
+    'JRB', 'Patrick Antonius', 'Limitless', 'Berri Sweet',
+    'Daniel Cates', 'Tom Dwan',
 ]
+CATSPAW_SEED = [
+    'Lisa Bolles', 'Vincent Nguyen', 'Santi Poggi', 'Alex Armstrong',
+    'Henry', 'Evan', 'Alan', 'GregWeber', 'Nobu', 'MoleculeMike',
+    'SidtheKid', 'MildBill', 'Andy', 'PhilCox', 'KevinC',
+    'Gru', 'Fru', 'Justin', 'Magic', 'Dallin', 'CodyTyler',
+    'WyattD', 'JoeHockey', 'Toddfather', 'Mulligan', 'Ildar',
+]
+# Aliases resolve to the same canonical player ID; they are never new players.
+PLAYER_ALIASES = {
+    'Andrew Robl': ['Robl'],
+    'Linus Loeliger': ['Linus', 'LinusLlove', 'LLinusLLove'],
+    'PrOdigy': ['Prodigy'],
+    'Matt Berkey': ['MattBerkey', 'Berkey'],
+    'Patrick Antonius': ['PatrickAntonius', 'Patrik Antonius'],
+    'Garrett Adelstein': ['Garrett', 'Garrett A'],
+}
+
+def canonical_player_name(name):
+    name = name.strip()
+    for canonical, aliases in PLAYER_ALIASES.items():
+        if name.casefold() in {canonical.casefold(), *(a.casefold() for a in aliases)}:
+            return canonical
+    return name
+
+def seed_player(c, name, room):
+    canonical = canonical_player_name(name)
+    row = c.execute('SELECT id FROM players WHERE lower(name)=lower(?)', (canonical,)).fetchone()
+    if row:
+        pid = row['id']
+    else:
+        # Reuse pre-existing old canonical names, so upgrading doesn't split stats.
+        candidates = [canonical] + PLAYER_ALIASES.get(canonical, [])
+        row = next((r for candidate in candidates
+                    if (r := c.execute('SELECT id FROM players WHERE lower(name)=lower(?)', (candidate,)).fetchone())), None)
+        if row:
+            pid = row['id']
+            c.execute('UPDATE players SET name=? WHERE id=?', (canonical, pid))
+        else:
+            pid = uuid.uuid4().hex
+            c.execute('INSERT INTO players VALUES (?,?,0,?)', (pid, canonical, utc()))
+    c.execute('INSERT OR IGNORE INTO player_rooms VALUES (?,?)', (pid, room))
+    return pid
 
 
 def upgrade(c):
@@ -238,20 +283,38 @@ def upgrade(c):
         decision_json TEXT NOT NULL, created_at TEXT NOT NULL,
         UNIQUE(hand_id, ordinal), FOREIGN KEY(hand_id) REFERENCES hands(id))''')
     for name in HIGH_STAKES_SEED:
-        r=c.execute('SELECT id FROM players WHERE lower(name)=lower(?)',(name,)).fetchone()
-        if not r:
-            pid=uuid.uuid4().hex
-            c.execute('INSERT INTO players VALUES (?,?,0,?)',(pid,name,utc()))
-        else: pid=r['id']
-        c.execute('INSERT OR IGNORE INTO player_rooms VALUES (?,?)',(pid,'High Stakes'))
+        seed_player(c, name, 'High Stakes')
+    for name in CATSPAW_SEED:
+        seed_player(c, name, "Cat's Paw")
+    # Existing original seed players have explicit Montana identities, not high-stakes.
+    for name in ('Kyle Wilson', 'Andrew McDonald', 'Brian Metzger'):
+        row=c.execute('SELECT id FROM players WHERE lower(name)=lower(?)',(name,)).fetchone()
+        if row:
+            c.execute('INSERT OR IGNORE INTO player_rooms VALUES (?,?)',(row['id'],'Helena'))
     c.commit()
 
 
 def room_roster(c,room,query=''):
-    rows=c.execute('''SELECT p.*, EXISTS(SELECT 1 FROM player_rooms pr WHERE pr.player_id=p.id AND pr.room=?) AS home
-        FROM players p WHERE lower(p.name) LIKE ? ORDER BY home DESC, p.name COLLATE NOCASE''',
-        (room,'%'+query.lower()+'%')).fetchall()
-    return [dict(r) for r in rows]
+    # Never show high-stakes players in Montana or Montana players in High Stakes.
+    # Montana cross-room players may be searched and seated across local rooms.
+
+    if room == 'High Stakes':
+        sql = '''SELECT p.*, 1 AS home FROM players p
+                 JOIN player_rooms pr ON pr.player_id=p.id
+                 WHERE pr.room='High Stakes' AND lower(p.name) LIKE ?
+                 ORDER BY p.name COLLATE NOCASE'''
+        args = ('%'+query.lower()+'%',)
+    else:
+        sql = '''SELECT p.*, EXISTS(SELECT 1 FROM player_rooms own
+                   WHERE own.player_id=p.id AND own.room=?) AS home
+                 FROM players p WHERE lower(p.name) LIKE ?
+                   AND EXISTS(SELECT 1 FROM player_rooms pr
+                     WHERE pr.player_id=p.id AND pr.room IN ('Helena',"Cat's Paw",'Zebra'))
+                   AND NOT EXISTS(SELECT 1 FROM player_rooms hs
+                     WHERE hs.player_id=p.id AND hs.room='High Stakes')
+                 ORDER BY home DESC,p.name COLLATE NOCASE'''
+        args = (room,'%'+query.lower()+'%')
+    return [dict(r) for r in c.execute(sql,args)]
 
 
 def seat_status(c,sid):
@@ -284,13 +347,13 @@ def parse_v2(raw,known,seat_map,button=None):
     # Never resolve an ambiguous alias silently.
     alias_owners={}
     for p in known:
-        variants={p['name']}
+        variants={p['name'], *PLAYER_ALIASES.get(p['name'], [])}
         parts=p['name'].split()
         if len(parts)>1:variants.update((parts[0],parts[-1]))
         for alias in variants:alias_owners.setdefault(alias.casefold(),set()).add(p['id'])
     for p in known:
         parts=p['name'].split()
-        variants={p['name']}
+        variants={p['name'], *PLAYER_ALIASES.get(p['name'], [])}
         if len(parts)>1:variants.update((parts[0],parts[-1]))
         for alias in variants:
             if len(alias_owners[alias.casefold()])!=1:continue
@@ -396,12 +459,13 @@ def export_v2(c):
 
 
 def render_handlogger():
-    st.header('♠ HandLogger · Rev 2.0')
-    st.caption('High-stakes video usability test · nine-seat visual table · smart shorthand · automatic study indexing')
+    st.header('♠ HandLogger · Rev 2.0 · Expanded Rosters')
+    st.caption('Separate High Stakes and Montana rosters · nine-seat table · smart shorthand · study indexing')
     c=connect();upgrade(c)
     room=st.selectbox('Study source / poker room',['High Stakes','Helena',"Cat's Paw",'Zebra'],key='hl2_room')
     sid=current_session(c,room)
     allp=players(c);byid={p['id']:p for p in allp}
+    eligible=room_roster(c,room)
     ss=seat_status(c,sid)
     session=c.execute('SELECT * FROM sessions WHERE id=?',(sid,)).fetchone()
     with st.expander('🎬 Video / session details',expanded=room=='High Stakes'):
@@ -415,7 +479,8 @@ def render_handlogger():
     roster=room_roster(c,room,search)
     selected=st.session_state.get('hl2_selected')
     options=[p['id'] for p in roster]
-    if selected not in [p['id'] for p in allp]:selected=None
+    if selected not in [p['id'] for p in eligible]:
+        selected=None;st.session_state.hl2_selected=None
     with st.container():
         cols=st.columns(3)
         for j,p in enumerate(roster[:18]):
@@ -431,6 +496,8 @@ def render_handlogger():
         status=' · OUT' if pid and not ss[s]['active'] else ''
         if st.button(f'S{s} · {name}{status}',key=f'hl2_seat_{sid}_{s}',use_container_width=True):
             if selected:
+                if selected not in {p['id'] for p in eligible}:
+                    st.error('Select a player from the current player pool.');return
                 assign(c,sid,s,selected);add_room(c,selected,room)
                 st.rerun()
             else:
@@ -464,7 +531,7 @@ def render_handlogger():
             newname=st.text_input('Name or temporary nickname')
             if st.form_submit_button('Create and select player'):
                 try:
-                    pid=new_player(c,newname,room)
+                    pid=new_player(c,canonical_player_name(newname),room)
                     st.session_state.hl2_selected=pid;st.rerun()
                 except ValueError as e:st.error(str(e))
     occupied=[s for s in active]
@@ -477,7 +544,7 @@ def render_handlogger():
     timestamp=st.text_input('Video timestamp (optional)',key='hl2_time',placeholder='01:23:45')
     if st.button('Preview parsed hand',type='primary',disabled=not raw.strip(),use_container_width=True):
         seat_map={s:r['player_id'] for s,r in ss.items() if r['active']}
-        parsed=parse_v2(raw,allp,seat_map,button)
+        parsed=parse_v2(raw,eligible,seat_map,button)
         parsed.update({'room':room,'table_snapshot':{str(s):{'player_id':r['player_id'],'name':byid[r['player_id']]['name'],'dealt_in':bool(r['active'])} for s,r in ss.items() if r['player_id']},'video_reference':session['video_url'],'video_timestamp':timestamp})
         st.session_state.hl2_preview={'sid':sid,'text':raw,'parsed':parsed,'timestamp':timestamp}
     preview=st.session_state.get('hl2_preview')

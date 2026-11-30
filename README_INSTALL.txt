@@ -9,8 +9,14 @@ CONTENTS
 WHAT'S NEW
 1. High Stakes selected by default in the room selector (other rooms remain available).
 2. Visual 9-seat felt table: select a player from the roster, then tap a seat.
-3. Preloaded high-stakes names: Garrett Adelstein, Andrew Robl, Linus Loeliger,
-   Prodigy, Matt Berkey, Berri Sweet, Daniel Cates, and Tom Dwan.
+3. Preloaded High Stakes roster includes Garrett Adelstein, Andrew Robl, Linus Loeliger,
+   PrOdigy, Matt Berkey, DavyJones, NikAirBall, Bill Klein, AndyStacks,
+   TaxHere, Biluzin, Mariano, Wesley, Vertucci, EWass, JRB,
+   Patrick Antonius, Limitless, Berri Sweet, Daniel Cates, and Tom Dwan.
+   Player aliases Robl, MattBerkey, LinusLlove, PatrickAntonius,
+   and Prodigy resolve to their existing canonical player IDs.
+   Cat's Paw includes all 26 regulars supplied by the user.
+   High Stakes and Montana rosters are filtered separately.
 4. Search player registry; add a new player without leaving the table.
 5. Tap a seat with no player selected to empty it or toggle dealt-in status.
 6. Save a video title, URL, and a timestamp for each logged hand.
@@ -30,7 +36,7 @@ SAFEST GITHUB UPDATE — DO NOT OVERWRITE app.py
    GitHub's Add file > Upload files to replace the existing file.
 6. Commit directly to the branch that Streamlit deploys.
 7. Wait for Streamlit to redeploy; open the existing HandLogger sidebar item.
-8. Confirm the heading reads 'HandLogger · Rev 2.0'.
+8. Confirm the heading reads 'HandLogger · Rev 2.0 · Expanded Rosters'.
 
 Your app.py already imports `render_handlogger` from `handlogger`, so no
 app.py replacement or navigation change should be necessary.
@@ -77,3 +83,13 @@ Run from the folder containing handlogger.py:
   python -m unittest -v test_handlogger_rev2.py
 The tests can run without Streamlit installed, but running the app requires
 Streamlit and the dependencies already used by your MCT deployment.
+
+REV 2.0 ROSTER UPDATE NOTES
+- Replaces only handlogger.py; does not overwrite app.py or existing CASH LABS.
+- Roster seeds are added by additive migration on startup.
+- A player can be added to a Montana room without becoming a High Stakes player.
+- Existing local SQLite data may disappear after cloud redeployment; back up first.
+- HandLogger's own library and study index work, but there is NO automatic
+  integration yet with Supabase, LeakExploitFinder, or High Stakes Decision Lab.
+- If a previously used nickname is a duplicate of a canonical player, review
+  existing records before merging; this update does not delete records.
