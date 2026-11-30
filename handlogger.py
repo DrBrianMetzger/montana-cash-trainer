@@ -235,12 +235,13 @@ PLAYER_ALIASES = {
     'Matt Berkey': ['MattBerkey', 'Berkey'],
     'Patrick Antonius': ['PatrickAntonius', 'Patrik Antonius'],
     'Garrett Adelstein': ['Garrett', 'Garrett A'],
+    'Stanley Tang': ['StanleyTang', 'Stanley'],
 }
 
 LIVE_HIGH_STAKES = [
     'Garrett Adelstein','Andrew Robl','Mariano','Wesley','Matt Berkey',
     'EWass','Bill Klein','JRB','Vertucci','NikAirBall','PeterWang',
-    'AndyStacks','Rampage','TexasMike','StanleyTang','Patrick Antonius','Tom Dwan',
+    'AndyStacks','Rampage','TexasMike','Stanley Tang','Patrick Antonius','Tom Dwan',
     'Daniel Cates',
 ]
 ONLINE_HIGH_STAKES = ['PrOdigy','Linus Loeliger','DavyJones','Biluzin',
@@ -546,7 +547,7 @@ def parse_with_seat_anchor(raw, known, seat_map):
 
 
 def render_handlogger():
-    st.markdown('**♠ HandLogger · 4.1**')
+    st.markdown('**♠ HandLogger · 4.1 Corrected**')
     st.markdown("""<style>
     /* HandLogger 4.1 mobile density: Streamlit native controls remain functional. */
     div[data-testid="stMainBlockContainer"] {padding-top:.55rem}
@@ -559,6 +560,7 @@ def render_handlogger():
     div[data-testid="stMainBlockContainer"] h4 {margin:.15rem 0}
     </style>""",unsafe_allow_html=True)
     c=connect()
+    upgrade_31(c)  # Ensure current schema and room rosters on every fresh deployment.
     room=st.selectbox('Room', ROOMS_V3, key='hl32_room',label_visibility='collapsed')
     high=room in ('LiveHighStakes','OnlineHighStakes')
     ensure_npcs(c,room)
@@ -630,16 +632,19 @@ def render_handlogger():
         selected_mode=st.session_state.get(f'hl40_quick_mode_{sid}')
         if selected_mode=='EMPTY':st.caption('Empty mode: tap a seat to clear it.')
         elif selected_mode:st.caption('Shortcut selected: tap the physical seat to assign.')
-        search=st.text_input('Find player',key=f'hl32_search_{room}',placeholder='Search roster…',label_visibility='collapsed')
-        shown=[p for p in eligible if search.casefold() in p['name'].casefold()
-                ]
-        options=[None]+[p['id'] for p in shown]
+        # One native searchable selectbox: typing in it filters the roster.
+        # Keep the selection persistent across Streamlit reruns.
+        options=[None]+[p['id'] for p in eligible]
         current=selected if selected in options else None
-        selected=st.selectbox('Player to seat',options,index=options.index(current),
-            format_func=lambda pid:'Select player…' if pid is None else byid[pid]['name'],
-            key=f'hl32_player_{room}',label_visibility='collapsed')
-        if selected and st.session_state.get(f'hl40_quick_mode_{sid}') is None:
-            st.session_state[selected_key]=selected
+        chosen=st.selectbox('Find / select player',options,index=options.index(current),
+            format_func=lambda pid:'Find / select player…' if pid is None else byid[pid]['name'],
+            key=f'hl41_player_picker_{room}',label_visibility='collapsed',
+            help='Tap and type a name (e.g. Stanley or StanleyTang), then tap a seat.')
+        if chosen:
+            selected=chosen
+            st.session_state[selected_key]=chosen
+            st.session_state[f'hl40_quick_mode_{sid}']=None
+        # No second search field or redundant selection widget.
         with st.expander('Add new player'):
             with st.form(f'hl32_new_{room}'):
                 name=st.text_input('Player name or nickname')
@@ -688,7 +693,8 @@ def render_handlogger():
         for n,(x,y) in coords.items():
             r=ss[n];pid=r['player_id']
             name=short_name(byid[pid]['name']) if pid in byid else 'Empty'
-            stack='' if high or r['stack_estimate'] is None else f'${r["stack_estimate"]:,.0f}'
+            estimate=r.get('stack_estimate')
+            stack='' if high or estimate is None else f'${estimate:,.0f}'
             badges.append(f'<div class="mct-hl-seat" style="left:{x}%;top:{y}%">'
                           f'<b>S{n} {html.escape(name)}</b><i>{html.escape(stack)}</i></div>')
         felt='<div class="mct-hl-felt">'+''.join(badges)+ '<div class="mct-hl-center">MCT</div></div>'
@@ -699,9 +705,10 @@ def render_handlogger():
     # Native control is intentionally outside the visual: st.pills wraps on
     # narrow phones and avoids the huge/overflowing st.columns seat buttons.
     visible=list(range(1,10 if nine else 9))
-    seat_choice=st.pills('Seat',
+    seat_choice=(st.pills('Seat',
                          options=visible,format_func=lambda n:f'S{n}',
                          selection_mode='single',key=f'hl33_pick_{sid}',label_visibility='collapsed')
+                 if setup else None)
     pick_key=f'hl33_last_pick_{sid}'
     if seat_choice is None:
         st.session_state[pick_key]=None
@@ -719,12 +726,12 @@ def render_handlogger():
             st.rerun()
 
     managed=st.session_state.get(f'hl32_manage_{sid}')
-    if managed in range(1,10) and (nine or managed!=9):
+    if setup and managed in range(1,10) and (nine or managed!=9):
         r=ss[managed];pid=r['player_id']
         with st.expander(f'Seat {managed}: {byid[pid]["name"] if pid in byid else "Empty"} · edit',expanded=True):
             if not high and pid:
                 stack=st.number_input('Estimated stack ($)',min_value=0.0,max_value=100000000.0,
-                    value=float(r['stack_estimate'] or 0),step=25.0,
+                    value=float(r.get('stack_estimate') or 0),step=25.0,
                     key=f'hl32_stack_{sid}_{managed}_{pid}')
                 a,b=st.columns(2)
                 with a:
@@ -930,7 +937,7 @@ def render_handlogger():
             'parser_version':'4.1-action-first','complete':False,'room':room,'inferred_button':button_hint,
             'table_snapshot':{str(n):{'player_id':r['player_id'],
                 'name':byid[r['player_id']]['name'],'dealt_in':bool(r['active']),
-                'stack_estimate':None if high else r['stack_estimate']}
+                'stack_estimate':None if high else r.get('stack_estimate')}
                 for n,r in ss.items() if r['player_id'] and (nine or n!=9)},
             'featured_player_ids':[r['player_id'] for n,r in ss.items() if r['player_id'] and (nine or n!=9)
                 and not re.fullmatch(r'NPC\d+',byid[r['player_id']]['name'])]}
