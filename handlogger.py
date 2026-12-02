@@ -1,11 +1,15 @@
 """MCT HandLogger 1.0: Streamlit UI, deterministic poker parser, portable storage."""
 from __future__ import annotations
 import html
-import json, re, sqlite3, uuid
+import json, os, re, sqlite3, uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import streamlit as st
 from handlogger_engine import actor_order, status, append_action
+from mct_handlogger_supabase import (
+    SyncConflictError, SyncError, SyncedConnection, configured_staging_store,
+)
 from poker_positions import SIX_MAX_PREFLOP, canonical_position
 
 ROOMS = ["Helena", "Cat's Paw", "Zebra", "High Stakes"]
@@ -460,7 +464,7 @@ def parse_v2(raw,known,seat_map,button=None):
     return {'events':events,'warnings':list(dict.fromkeys(warnings)),'parser_version':'2.0-beta','complete':False,'inferred_button':button,'positions':inferred}
 
 
-def make_decisions(c,hid,parsed):
+def make_decisions(c,hid,parsed,*,commit=True):
     """Every observed player action is indexed for future lab replay; not a solver verdict."""
     street='preflop';n=0;board=[]
     for event in parsed['events']:
@@ -475,7 +479,9 @@ def make_decisions(c,hid,parsed):
         c.execute('''INSERT OR IGNORE INTO hand_decisions
             (id,hand_id,ordinal,player_id,street,action,decision_json,created_at)
             VALUES (?,?,?,?,?,?,?,?)''',(uuid.uuid4().hex,hid,n,event['player_id'],street,event['action'],json.dumps(item),utc()))
-    c.commit();return n
+    if commit:
+        c.commit()
+    return n
 
 
 def export_v2(c):
@@ -504,6 +510,15 @@ def upgrade_31(c):
 
 
 def record_seat_change(c,sid,seat,event,new_player=None,new_stack=None):
+    try:
+        _record_seat_change(c,sid,seat,event,new_player,new_stack)
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+
+
+def _record_seat_change(c,sid,seat,event,new_player=None,new_stack=None):
     old=c.execute('SELECT player_id,stack_estimate FROM seats WHERE session_id=? AND seat=?',(sid,seat)).fetchone()
     if old is None:raise ValueError('Seat does not exist')
     if new_stack is not None and (not 0 <= float(new_stack) <= 100000000):
@@ -517,13 +532,12 @@ def record_seat_change(c,sid,seat,event,new_player=None,new_stack=None):
             # Move player without duplicating their seat. Preserve old stack only at the original seat's audit record.
             prior=c.execute('SELECT seat FROM seats WHERE session_id=? AND player_id=?',(sid,pid)).fetchone()
             if prior and prior['seat']!=seat:
-                record_seat_change(c,sid,prior['seat'],'empty')
+                _record_seat_change(c,sid,prior['seat'],'empty')
         c.execute('UPDATE seats SET player_id=?,stack_estimate=?,active=1 WHERE session_id=? AND seat=?',
                   (pid,new_stack,sid,seat))
     else:raise ValueError('Unknown seat event')
     c.execute('INSERT INTO seat_changes VALUES (?,?,?,?,?,?,?,?)',
               (uuid.uuid4().hex,sid,seat,old['player_id'],event,old['stack_estimate'],new_stack,utc()))
-    c.commit()
 
 
 def export_31(c):
@@ -531,6 +545,45 @@ def export_31(c):
     obj['schema']='mct-handlogger-v3.1'
     obj['tables']['seat_changes']=[dict(x) for x in c.execute('SELECT * FROM seat_changes')]
     return json.dumps(obj,indent=2)
+
+
+def save_logged_hand(c, hand_id, sid, text, parsed, source):
+    """Commit a reviewed hand and its decision rows as one idempotent operation."""
+    try:
+        result = c.execute(
+            'INSERT INTO hands(id,session_id,raw_text,parsed_json,created_at,source,reviewed) '
+            'VALUES (?,?,?,?,?,?,1) ON CONFLICT(id) DO NOTHING',
+            (hand_id, sid, text, json.dumps(parsed), utc(), source),
+        )
+        if result.rowcount:
+            count = 0 if parsed.get('unverified') else make_decisions(c, hand_id, parsed, commit=False)
+        else:
+            saved = c.execute(
+                'SELECT session_id,raw_text,parsed_json,source,reviewed FROM hands WHERE id=?',
+                (hand_id,),
+            ).fetchone()
+            if (saved['session_id'], saved['raw_text'], json.loads(saved['parsed_json']),
+                    saved['source'], saved['reviewed']) != (sid, text, parsed, source, 1):
+                raise ValueError('This draft ID already belongs to a different saved hand.')
+            count = c.execute(
+                'SELECT COUNT(*) FROM hand_decisions WHERE hand_id=?', (hand_id,)
+            ).fetchone()[0]
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+    return count
+
+
+def open_handlogger(store=None):
+    """Prepare the local database, or hydrate a fresh remote-only working copy."""
+    connection = connect() if store is None else connect(':memory:')
+    try:
+        upgrade_31(connection)
+        return connection if store is None else SyncedConnection(connection, store)
+    except Exception:
+        connection.close()
+        raise
 
 
 def compact_position_reference(n):
@@ -549,8 +602,29 @@ def parse_with_seat_anchor(raw, known, seat_map):
     return parse_v2(raw, known, seat_map, button=None)
 
 
-def render_handlogger():
+def render_handlogger(store=None):
     st.markdown('**♠ HandLogger · 4.2**')
+    try:
+        if store is None:
+            store = configured_staging_store(
+                os.environ, lambda: st.secrets.get('MCT_HANDLOGGER_STAGING_KEY')
+            )
+        mode = 'local SQLite' if store is None else 'staging snapshot'
+        if store is None:
+            st.info('HandLogger storage is local SQLite. Save a JSON backup before changing hosts or deployments.')
+        else:
+            st.info('HandLogger storage uses the isolated staging snapshot.')
+        with closing(open_handlogger(store)) as connection:
+            _render_handlogger(connection, mode)
+    except SyncConflictError:
+        st.warning('HandLogger changed in another session. Refresh to review current data before retrying.')
+    except SyncError as exc:
+        st.error(f'HandLogger staging storage could not be confirmed. {exc}')
+    except sqlite3.Error:
+        st.error('HandLogger storage operation failed. Verify storage is available before retrying.')
+
+
+def _render_handlogger(c, mode):
     st.markdown("""<style>
     /* HandLogger 4.1 mobile density: Streamlit native controls remain functional. */
     div[data-testid="stMainBlockContainer"] {padding-top:.55rem}
@@ -562,8 +636,6 @@ def render_handlogger():
     div[data-testid="stMainBlockContainer"] div[data-testid="stMarkdownContainer"] p {margin:0}
     div[data-testid="stMainBlockContainer"] h4 {margin:.15rem 0}
     </style>""",unsafe_allow_html=True)
-    c=connect()
-    upgrade_31(c)  # Ensure current schema and room rosters on every fresh deployment.
     room=st.selectbox('Room', ROOMS_V3, key='hl32_room',label_visibility='collapsed')
     high=room in ('LiveHighStakes','OnlineHighStakes')
     ensure_npcs(c,room)
@@ -925,8 +997,13 @@ def render_handlogger():
                         st.session_state[events_key]=action_log
     st.markdown('**Notes**')
     # Streamlit text_area applies on blur on Android; structured entries do not depend on it.
-    raw=st.text_area('Showdown, context or shorthand',height=68,key=prefix+'raw',
+    notes_key = prefix+'draft_notes'
+    raw_key = prefix+'raw'
+    if raw_key not in st.session_state:
+        st.session_state[raw_key] = st.session_state.get(notes_key, '')
+    raw=st.text_area('Showdown, context or shorthand',height=68,key=raw_key,
         placeholder='SB wins with Q6; S6 shows AK. Or record the whole hand in shorthand.')
+    st.session_state[notes_key] = raw
 
 
     def build_parsed():
@@ -981,11 +1058,25 @@ def render_handlogger():
     if st.button('Save hand → Next hand',type='primary',use_container_width=True,
                  disabled=not has_content,key=prefix+'save'):
         parsed=build_parsed()
-        hid=save_hand(c,sid,raw,parsed,'High-stakes study' if high else 'Live observation',True)
-        count=make_decisions(c,hid,parsed) if not parsed.get('unverified') else 0
-        st.session_state[prefix+'saved_notice']=f'Saved hand {hid[:8]} · {count} structured study actions. Ready for next hand.'
-        st.session_state[prefix+'reset_pending']=True
-        st.rerun()
+        id_key = prefix+'draft_id'
+        if id_key not in st.session_state:
+            st.session_state[id_key] = uuid.uuid4().hex
+        hid = st.session_state[id_key]
+        source = 'High-stakes study' if high else 'Live observation'
+        try:
+            count = save_logged_hand(c,hid,sid,raw,parsed,source)
+        except SyncConflictError:
+            st.warning('HandLogger changed in another session. This save was rejected. Your draft is still available. Review the current data before retrying.')
+        except SyncError:
+            st.error('Staging snapshot save could not be confirmed. Your draft is still available. Retry the same draft after storage recovers.')
+        except sqlite3.Error:
+            st.error('HandLogger storage could not confirm the hand save. Your draft is still available.')
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            st.session_state[prefix+'saved_notice']=f'Saved hand {hid[:8]} to {mode} · {count} structured study actions. Ready for next hand.'
+            st.session_state[prefix+'reset_pending']=True
+            st.rerun()
     if st.button('Discard current hand / Start blank',key=prefix+'discard'):
         st.session_state[prefix+'reset_pending']=True;st.rerun()
     with st.expander('Hand Library · Backup · New session'):
@@ -995,9 +1086,8 @@ def render_handlogger():
         for h in hands[:15]:
             with st.expander(f'{h["created_at"][:16]} · {h["raw_text"][:65]}'):
                 st.write(h['raw_text'])
-        st.download_button('Download JSON backup',export_31(c),
+        st.download_button('Download HandLogger JSON backup',export_31(c),
             file_name='mct_handlogger_rev4_0_backup.json',mime='application/json',use_container_width=True)
         if st.button('Start new table session',key=f'hl32_newsession_{sid}'):
             c.execute('UPDATE sessions SET closed_at=? WHERE id=?',(utc(),sid));c.commit();st.rerun()
-        st.info('Player rosters, seating, sessions, and saved hands synchronize with Supabase. JSON backups remain available; CASH LABS integration is separate.')
-    c.close()
+        st.caption('HandLogger backup includes its players, seats, sessions, hands, study decisions and seat changes.')

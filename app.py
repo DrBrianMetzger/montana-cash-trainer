@@ -1,6 +1,7 @@
 from helena_bot import HelenaLimpCaller
 """Montana Cash Game Trainer 1.1 — unified application."""
 import json
+import sqlite3
 from pathlib import Path
 import streamlit as st
 from training_db import TrainingDB, uid, now
@@ -69,15 +70,20 @@ with st.sidebar:
                 st.error(str(exc))
     else:
         st.warning('Supabase not configured; Pluribus results are local only.')
-    st.caption('Other training data still uses temporary local SQLite. Keep backups for those modules.')
-    st.download_button('Download complete backup',db.backup(),file_name='montana_training_backup.json',mime='application/json')
-    uploaded=st.file_uploader('Restore complete backup',type=['json'],key='full_restore')
-    if uploaded and st.button('Restore shared database'):
+    st.caption('This backup covers only the local training database. Export HandLogger, mastery evidence and solver solutions separately. Supabase records need a separate operator backup.')
+    st.download_button('Download local training backup',db.backup(),file_name='montana_training_backup.json',mime='application/json')
+    uploaded=st.file_uploader('Load local training backup',type=['json'],key='full_restore')
+    if uploaded and st.button('Merge local training backup'):
         try:
-            count=db.restore(uploaded.getvalue());st.session_state[GTO_KEY]=db.references()
-            st.session_state.pb_db_loaded=False
-            st.success(f'Merged {count} records; reload to refresh predictions.')
-        except (ValueError,TypeError,KeyError,json.JSONDecodeError) as exc: st.error(str(exc))
+            count = db.restore(uploaded.getvalue())
+        except (ValueError, TypeError, KeyError) as exc:
+            st.error(str(exc))
+        except sqlite3.Error:
+            st.error('Local training restore failed. No records were imported.')
+        else:
+            st.session_state[GTO_KEY] = db.references()
+            st.session_state.pb_db_loaded = False
+            st.success(f'Added {count} local records. Matching records were kept.')
 
 if page=='HandLogger':
     render_handlogger()

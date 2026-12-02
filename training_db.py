@@ -1,5 +1,6 @@
 """SQLite with optional durable Supabase Pluribus prediction storage."""
-import json, sqlite3, uuid
+import json, math, sqlite3, uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -139,17 +140,81 @@ class TrainingDB:
             if r['id'] in images: item['image_b64']=images[r['id']]['image_b64']
             out.append(item)
         return out
-    def backup(self): return json.dumps({'format':'montana-trainer-backup','version':SCHEMA_VERSION,'tables':{t:self.rows(t) for t in TABLES}},indent=2)
-    def restore(self,blob):
-        data=json.loads(blob) if isinstance(blob,(str,bytes)) else blob
-        if data.get('format')!='montana-trainer-backup' or data.get('version')!=SCHEMA_VERSION: raise ValueError('Unsupported backup format/version')
-        tables=data.get('tables')
-        if not isinstance(tables,dict) or set(tables)!=set(TABLES): raise ValueError('Backup missing tables')
-        # Validate all data before making any writes.
-        for t,rows in tables.items():
-            cols={r[1] for r in self.columns(t)}
-            if not isinstance(rows,list) or any(not isinstance(row,dict) or 'id' not in row or not set(row).issubset(cols) for row in rows): raise ValueError(f'Invalid {t} records')
-        count=0
-        for t,rows in tables.items():
-            for row in rows: self.insert(t,row); count+=1
+    def backup(self):
+        """Export one consistent snapshot of the local training database."""
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN')
+            tables = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table} ORDER BY id')]
+                      for table in TABLES}
+        return json.dumps({'format': 'montana-trainer-backup', 'version': SCHEMA_VERSION,
+                           'scope': 'training-sqlite', 'tables': tables}, indent=2)
+
+    def restore(self, blob):
+        """Merge legacy or scoped v1 data atomically, without replacing existing rows."""
+        data = json.loads(blob) if isinstance(blob, (str, bytes)) else blob
+        if (not isinstance(data, dict) or data.get('format') != 'montana-trainer-backup'
+                or type(data.get('version')) is not int or data['version'] != SCHEMA_VERSION
+                or data.get('scope', 'training-sqlite') != 'training-sqlite'):
+            raise ValueError('Unsupported training backup format, version or scope')
+        tables = data.get('tables')
+        if not isinstance(tables, dict) or set(tables) != set(TABLES):
+            raise ValueError('Training backup has missing or unknown tables')
+
+        count = 0
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            for table in TABLES:
+                columns = {row['name']: row['type'] for row in db.execute(f'PRAGMA table_info({table})')}
+                rows = tables[table]
+                if not isinstance(rows, list):
+                    raise ValueError(f'Invalid {table} records')
+                for row in rows:
+                    if (not isinstance(row, dict) or not isinstance(row.get('id'), str)
+                            or not row['id'].strip() or not set(row).issubset(columns)):
+                        if table == 'pluribus_predictions' and isinstance(row, dict) and set(row) - columns.keys():
+                            raise ValueError('Legacy cloud prediction metadata requires operator recovery')
+                        raise ValueError(f'Invalid {table} record')
+                    for column, value in row.items():
+                        text_ok = columns[column] == 'TEXT' and isinstance(value, str)
+                        real_ok = (columns[column] == 'REAL' and type(value) in (int, float)
+                                   and (type(value) is float or -(2**63) <= value < 2**63)
+                                   and math.isfinite(value))
+                        if value is not None and not (text_ok or real_ok):
+                            raise ValueError(f'Invalid {table}.{column} value')
+                    if table == 'pluribus_predictions' and not (row.get('hand_key') or '').strip():
+                        raise ValueError('Invalid Pluribus prediction hand key')
+                    if table == 'personas':
+                        from personas import validate_profile
+
+                        try:
+                            profile = json.loads(row.get('profile') or '')
+                            validate_profile(profile)
+                            adaptation = profile['adaptation']
+                            if (not isinstance(profile['description'], str)
+                                    or type(adaptation['enabled']) is not bool
+                                    or type(adaptation['speed']) not in (float, int)
+                                    or not 0 <= adaptation['speed'] <= 1):
+                                raise ValueError('Invalid persona editor fields')
+                        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
+                            raise ValueError('Invalid persona profile') from exc
+                    if table == 'gto_references':
+                        try:
+                            reference = json.loads(row.get('data') or '')
+                        except ValueError as exc:
+                            raise ValueError('Invalid solver reference data') from exc
+                        if (not isinstance(reference, dict) or 'id' not in reference
+                                or str(reference['id']) != row['id']):
+                            raise ValueError('Invalid solver reference identity')
+                    existing = db.execute(f'SELECT * FROM {table} WHERE id=?', (row['id'],)).fetchone()
+                    if existing is not None:
+                        if dict(existing) != {column: row.get(column) for column in columns}:
+                            raise ValueError(f'Conflicting {table} record identity')
+                        continue
+                    names = ','.join(row)
+                    placeholders = ','.join('?' for _ in row)
+                    try:
+                        db.execute(f'INSERT INTO {table} ({names}) VALUES ({placeholders})', tuple(row.values()))
+                    except sqlite3.IntegrityError as exc:
+                        raise ValueError(f'Conflicting {table} record constraint') from exc
+                    count += 1
         return count

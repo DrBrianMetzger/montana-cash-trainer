@@ -1,6 +1,18 @@
 # MCT test baseline
 
-## Current baseline — MCT-003
+## Current baseline — MCT-004
+
+MCT-004 started from `f759982` with 167 passing tests. The pinned runtime is unchanged. The candidate adds nine TrainingDB backup and restore cases and five HandLogger snapshot cases, including a Streamlit AppTest for draft recovery after an ambiguous remote save.
+
+| Suite | Selected | Passed | Failed | Skipped | Collection errors |
+|---|---:|---:|---:|---:|---:|
+| Full suite | 181 | 181 | 0 | 0 | 0 |
+| Regression selection | 177 | 177 | 0 | 0 | 0 |
+| Offline AppTest selection | 4 | 4 | 0 | 0 | 0 |
+
+The candidate passed a suite using an isolated home, temporary databases and synthetic records. Independent QA ran eight additional probes with outbound networking blocked. The tests cover a local reopen and fake-remote recovery into a fresh working SQLite database. Live staging and redeployment are pending MCT-005. See [MCT-004 execution](MCT-004_AGENT_EXECUTION.md) and [exact-head PR checks](https://github.com/DrBrianMetzger/montana-cash-trainer/pull/1/checks).
+
+## Historical baseline — MCT-003
 
 The candidate builds on `0cb9bb2` on `mct-002-development-foundation`. The pinned environment is Python 3.12.14, Streamlit 1.68.0 and pytest 9.0.2. Run the isolated commands in [Development workflow](DEVELOPMENT_WORKFLOW.md).
 

@@ -1,17 +1,35 @@
 # Data persistence
 
-## Verified source behavior
+See the [data asset inventory](DATA_ASSET_INVENTORY.md) for storage, access, identity, concurrency, backup and loss boundaries by asset. The [acceptance criteria](PERSISTENCE_REQUIREMENTS.md) define the intended behavior. The [MCT-005 staging plan](MCT-005_STAGING_PLAN.md) covers live verification. Source and synthetic evidence are distinct from verified host behavior.
 
-| Store | Current behavior |
+## MCT-004 design
+
+HandLogger's default storage remains the existing local SQLite database. An opt-in staging snapshot mode uses an independent SQLite working database hydrated from the versioned `mct_handlogger_state` payload. The adapter updates only the expected remote version. A stale writer must reload and review the winner before submitting again. A connection or confirmation failure is visible to the user and does not authorize switching stores. Keep the session open while recovering an unsaved draft.
+
+The remote mode uses a single `primary` snapshot and is appropriate for the supervised, isolated staging pilot. Snapshot size grows with history and concurrent writes to different records can still conflict because they share a version. The SQLite working state is disposable. It is not an offline queue, and it does not migrate or upload the persistent legacy SQLite file. Any later record-level migration requires reviewed constraints, user ownership, transaction boundaries, compatibility and operator recovery. [HandLogger](../handlogger.py) · [Snapshot adapter](../mct_handlogger_supabase.py) · [Tracked snapshot schema](../SUPABASE_SETUP_REV_3_9.sql)
+
+### Staging-only configuration
+
+| Setting | Meaning |
 |---|---|
-| `trainer.sqlite3` | `TrainingDB` manages local sessions, decisions, references, screenshots, progress and Pluribus records. Its backup exports those tables, using merged predictions where available. Restore validates structure and inserts row by row. |
-| `data/handlogger.sqlite3` | The active HandLogger renderer opens this local store, runs schema upgrades and provides a separate export. |
-| `mct_predictions` | `SupabaseStore` uses server-side REST when the app has `SUPABASE_URL` and `SUPABASE_KEY`. Remote predictions win the merge by hand key. Existence is checked separately from insertion. |
-| Helena and High Stakes | `PoolStore` reuses the backend configuration for Helena players and observations and High Stakes observations and promoted hands. These are outside the shared training backup. |
-| `mct_handlogger_state` | The versioned snapshot adapter and setup SQL exist. The active app does not attach that adapter in the reviewed source, despite UI text referring to Supabase sync. |
+| `MCT_HANDLOGGER_STORAGE` | Environment variable. Defaults to `local`. Use `staging-snapshot` only in the approved staging app. |
+| `MCT_DEPLOYMENT_ENV` | Environment variable. Must be `staging` before the staging key is read. |
+| `MCT_HANDLOGGER_STAGING_PROJECT_REF` | Non-secret, approved staging project reference. The client constructs its Supabase hostname from this identifier. |
+| `MCT_HANDLOGGER_PRODUCTION_PROJECT_REF` | Non-secret protected production project reference. It must differ from the staging reference. The operator must verify both references against provisioning records. |
+| `MCT_HANDLOGGER_STAGING_KEY` | Dedicated server-side Streamlit secret for the approved staging project. Keep it separate from the keys read by other MCT rooms. |
 
-The repository lacks complete tracked schema definitions for predictions and Helena. The tracked promoted-hands SQL does not enable RLS. Verify deployed policies, uniqueness, access, backups and retention with the database owner before changes. The Streamlit host storage lifecycle is unverified. A saved-and-reopened local SQLite record does not establish durability across redeployments.
+Apply reviewed snapshot schema to an approved isolated project before enabling the mode. No runtime schema migration or cross-project write is part of the candidate. The configuration guard checks the supplied identifiers. The approved project references, staging key scope, host access and effective grants need operator verification. Other REST-backed rooms use the separate shared `SUPABASE_URL` and `SUPABASE_KEY` settings. Point those settings at approved staging only when those rooms are explicitly included in the staging rehearsal. [Credential gate](../mct_handlogger_supabase.py) · [Other rooms' configuration](../training_db.py)
 
-## Proposed staging contract
+## Backup and recovery boundaries
 
-Use a distinct staging app and Supabase project with synthetic data, reviewed migrations, environment-scoped credentials and explicit project identity checks. CI must be credential-free and use temporary SQLite paths. Establish separate backup and restore procedures for every store. Verify stale writes, duplicate prevention and recovery on staging before any production change. Production settings, schema, credentials and records are outside MCT-002 and MCT-003.
+- **Training SQLite.** The sidebar export reads a consistent local snapshot and labels it as local only. The version 1 training format remains readable with or without the `training-sqlite` scope marker. Restore is a transactional, non-overwrite merge. Identical identities are kept and malformed records or divergent identity collisions reject the entire restore. Some historical exports projected cloud metadata into prediction rows. Preserve those originals and recover the remote data through the authorized operator path. [Training backup](../training_db.py)
+- **HandLogger.** The separate relational export includes rosters, memberships, sessions, seats, hands, derived decisions and seat changes to the extent supported by the source format. Keep a dated export outside the host. The portable JSON export supports inspection and assisted recovery. Use a native SQLite backup for local recovery because the app has no HandLogger JSON importer. Recover into isolated storage and verify stable IDs, player and seat assignment, actions and board cards. See the [recovery runbook](BACKUP_RECOVERY.md). A versioned remote snapshot requires its own owner-managed backup. [HandLogger UI](../handlogger.py)
+- **Mastery evidence and structured solver.** Each has a separate database and versioned application export and import. Restore the solver file into an empty recovery target because the current solver import can replace a matching solution ID. Restore the evidence ledger separately from TrainingDB before judging adaptive drill and mastery recovery. [Evidence](../hand_history.py) · [Solver](../solver_repository.py)
+- **Supabase assets.** The Training SQLite export excludes remote-only rows. Helena profiles and observations, High Stakes observations and promotions, remote predictions and any configured HandLogger snapshot need operator-managed capture, an explicitly authorized restore destination and a schema-compatible rehearsal. Current tracked schema does not contain full definitions for predictions or the two Helena tables. High Stakes promotion SQL grants privileges without enabling RLS. Effective live controls, remote availability, backups and retention remain unverified. [Helena access](../helena_player_pool.py) · [Prediction access](../supabase_store.py) · [Promotion SQL](../setup_promoted_hands.sql)
+- **Application drafts and reproducible inputs.** Streamlit session state is temporary. Keep original uploads or a supported application export before closing a session if the raw data is valuable. Preserve bundled inputs and provenance through Git and pinned generation inputs. [Data asset inventory](DATA_ASSET_INVENTORY.md)
+
+## Verification levels
+
+Local SQLite reopen verifies behavior only while the underlying file remains accessible. A fake snapshot store exercises new working connections, update acknowledgment, failed writes and concurrency without a network. Neither proves deployment durability. In live staging, verify the exact revision, environment, project identity and schema. Save synthetic assets, restart the process and redeploy to an instance with empty local storage in separate exercises, then restore a backup into an empty recovery destination. Record which stores, IDs and fields survived each gate.
+
+The product owner and operating owners must confirm the intended users and authorization boundary, acceptable offline behavior and contention, retention and recovery objectives, and rollout and rollback authority before any production storage decision.
