@@ -128,6 +128,8 @@ def server(request, tmp_path, evidence, viewport):
     candidate, output, *_ = evidence
     width, height = viewport
     flow = request.node.originalname.removeprefix('test_')
+    if 'room' in request.fixturenames:
+        flow += '-' + request.getfixturevalue('room')
     instance = IsolatedServer(candidate, tmp_path / 'data', output / f'{flow}-{width}x{height}-server.log')
     instance.log.write_text('')
     try:
@@ -371,7 +373,8 @@ def enter_card(page, rank, suit):
     ranks.get_by_text(rank, exact=True).click()
     expect(ranks.get_by_role('radio', name=rank, exact=True)).to_be_checked()
     stable(page)
-    page.get_by_role('button', name=suit, exact=True).click()
+    suit_name = {'♠': 'Spades', '♥': 'Hearts', '♣': 'Clubs', '♦': 'Diamonds'}[suit]
+    page.get_by_role('button', name=f'{rank}{suit} {suit_name}', exact=True).click()
     expect(page.get_by_role('button', name=rank + suit, exact=True)).to_be_visible()
     stable(page)
 
@@ -411,14 +414,9 @@ def test_handlogger(request, evidence, viewport, test_page, server):
         report.record('B-04', 'S1 was reassigned from Ada QA to Bo QA after reset; S2 accepted Cy QA.', felt)
         page.get_by_role('button', name='Start Logging').click()
         expect(page.get_by_role('button', name='✎ Seats')).to_be_visible()
-        for rank, suit in [('A', '♠'), ('K', '♦'), ('2', '♥')]:
-            enter_card(page, rank, suit)
-        cards = page.get_by_role('button', name=re.compile(r'^(A♠|K♦|2♥)$'))
-        expect(cards).to_have_text(['A♠', 'K♦', '2♥'])
-        report.record('B-05', 'A♠, K♦ and 2♥ appeared in the three ordered board slots.', cards.first)
-
-        raise_button = page.get_by_role('button', name='R', exact=True).first
-        call_button = page.get_by_role('button', name='C', exact=True).first
+        betting = page.locator('.st-key-handlogger-betting')
+        raise_button = betting.get_by_role('button', name='Raise', exact=True)
+        call_button = betting.get_by_role('button', name='Call', exact=True)
         expect(raise_button).to_be_enabled()
         raise_button.click()
         expect(page.locator('.hl37-row')).to_have_count(1)
@@ -433,11 +431,17 @@ def test_handlogger(request, evidence, viewport, test_page, server):
         stable(page)
         page.get_by_role('button', name='Next street →').click()
         expect(page.get_by_role('radio', name='Flop', exact=True)).to_be_checked()
+        for rank, suit in [('A', '♠'), ('K', '♦'), ('2', '♥')]:
+            enter_card(page, rank, suit)
+        cards = page.get_by_role('button', name=re.compile(r'^(A♠|K♦|2♥)$'))
+        expect(cards).to_have_text(['A♠', 'K♦', '2♥'])
+        report.record('B-05', 'A♠, K♦ and 2♥ appeared in the three ordered board slots.', cards.first)
+
         page.get_by_role('button', name='Preview hand').click()
         expect(page.get_by_text('S1 · Bo QA: raise', exact=True)).to_be_visible()
         expect(page.get_by_text('S2 · Cy QA: call', exact=True)).to_be_visible()
-        report.record('B-06', 'R and C recorded a raise and call. The street advanced to Flop and preview retained both actions.',
-                      page.get_by_text('S1 · Bo QA: raise', exact=True), defects=['Betting controls expose single-letter labels A, R and C.'])
+        report.record('B-06', 'Raise and Call recorded both actions before the street advanced to Flop. Preview retained them.',
+                      page.get_by_text('S1 · Bo QA: raise', exact=True))
 
         notes = page.get_by_role('textbox', name='Showdown, context or shorthand')
         notes.fill('Synthetic visual QA hand')
@@ -512,3 +516,13 @@ def test_pluribus(request, evidence, viewport, test_page, server):
     except Exception as error:
         report.complete(error)
         raise
+
+
+@pytest.mark.parametrize('room', ('LiveHighStakes', 'Helena'))
+def test_handlogger_revision2(browser, viewport, room, server, evidence):
+    """Publish the two-mode Revision 2 screenshot and layout matrix in browser CI."""
+    from browser_handlogger_revision2 import run_revision2_handlogger_mode
+
+    candidate, output, *_ = evidence
+    stem = f'{room}-{viewport[0]}x{viewport[1]}'
+    run_revision2_handlogger_mode(browser, viewport, room, (server, candidate, output, stem))

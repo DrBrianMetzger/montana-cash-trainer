@@ -6,7 +6,12 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import streamlit as st
-from handlogger_engine import actor_order, status, append_action
+from handlogger_cards import (
+    OBSERVATIONS_KEY, card_label, observation_card, render_hand_cards, validate_hand_cards,
+)
+from handlogger_engine import (
+    ACTION_LABELS, action_choices, append_action, correction_choices, replay_correction, street_status,
+)
 from mct_staging import database_path
 from mct_handlogger_supabase import (
     SyncConflictError, SyncError, SyncedConnection, configured_staging_store,
@@ -510,16 +515,18 @@ def upgrade_31(c):
     c.commit()
 
 
-def record_seat_change(c,sid,seat,event,new_player=None,new_stack=None):
+def record_seat_change(c,sid,seat,event,new_player=None,new_stack=None,*,reject_duplicate=False):
     try:
-        _record_seat_change(c,sid,seat,event,new_player,new_stack)
+        if reject_duplicate and not c.in_transaction:
+            c.execute('BEGIN IMMEDIATE')
+        _record_seat_change(c,sid,seat,event,new_player,new_stack,reject_duplicate=reject_duplicate)
         c.commit()
     except Exception:
         c.rollback()
         raise
 
 
-def _record_seat_change(c,sid,seat,event,new_player=None,new_stack=None):
+def _record_seat_change(c,sid,seat,event,new_player=None,new_stack=None,*,reject_duplicate=False):
     old=c.execute('SELECT player_id,stack_estimate FROM seats WHERE session_id=? AND seat=?',(sid,seat)).fetchone()
     if old is None:raise ValueError('Seat does not exist')
     if new_stack is not None and (not 0 <= float(new_stack) <= 100000000):
@@ -530,15 +537,41 @@ def _record_seat_change(c,sid,seat,event,new_player=None,new_stack=None):
         pid=None if event=='empty' else new_player
         if pid and not c.execute('SELECT 1 FROM players WHERE id=?',(pid,)).fetchone():raise ValueError('Unknown player')
         if pid:
-            # Move player without duplicating their seat. Preserve old stack only at the original seat's audit record.
             prior=c.execute('SELECT seat FROM seats WHERE session_id=? AND player_id=?',(sid,pid)).fetchone()
+            if prior and reject_duplicate and prior['seat']==seat:
+                return
             if prior and prior['seat']!=seat:
+                if reject_duplicate:
+                    raise ValueError(f'This player already occupies S{prior["seat"]}. Empty that seat before reassigning.')
+                # Legacy callers explicitly support moving an assigned player.
                 _record_seat_change(c,sid,prior['seat'],'empty')
         c.execute('UPDATE seats SET player_id=?,stack_estimate=?,active=1 WHERE session_id=? AND seat=?',
                   (pid,new_stack,sid,seat))
     else:raise ValueError('Unknown seat event')
     c.execute('INSERT INTO seat_changes VALUES (?,?,?,?,?,?,?,?)',
               (uuid.uuid4().hex,sid,seat,old['player_id'],event,old['stack_estimate'],new_stack,utc()))
+
+
+def fill_empty_npcs(c, sid, enabled_seats):
+    """Fill enabled vacancies from the room roster in one transaction."""
+    try:
+        if not c.in_transaction:
+            c.execute('BEGIN IMMEDIATE')
+        session = c.execute('SELECT room FROM sessions WHERE id=?', (sid,)).fetchone()
+        if session is None:
+            raise ValueError('Table session does not exist')
+        seats = seat_status(c, sid)
+        used = {record['player_id'] for record in seats.values()}
+        vacancies = (seat for seat in sorted(set(enabled_seats))
+                     if seat in seats and seats[seat]['active'] and not seats[seat]['player_id'])
+        npcs = (player['id'] for player in room_roster(c, session['room'])
+                if player['id'] not in used and re.fullmatch(r'NPC\d+', player['name']))
+        for seat, player_id in zip(vacancies, npcs):
+            _record_seat_change(c, sid, seat, 'assign', player_id, reject_duplicate=True)
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
 
 
 def export_31(c):
@@ -551,6 +584,7 @@ def export_31(c):
 def save_logged_hand(c, hand_id, sid, text, parsed, source):
     """Commit a reviewed hand and its decision rows as one idempotent operation."""
     try:
+        validate_hand_cards(parsed)
         result = c.execute(
             'INSERT INTO hands(id,session_id,raw_text,parsed_json,created_at,source,reviewed) '
             'VALUES (?,?,?,?,?,?,1) ON CONFLICT(id) DO NOTHING',
@@ -630,16 +664,21 @@ def _render_handlogger(c, mode):
     /* HandLogger 4.1 mobile density: Streamlit native controls remain functional. */
     div[data-testid="stMainBlockContainer"] {padding-top:.55rem}
     div[data-testid="stMainBlockContainer"] div[data-testid="stVerticalBlock"] {gap:.35rem}
-    div[data-testid="stMainBlockContainer"] div[data-testid="stButton"] button {min-height:1.65rem;height:1.65rem;padding:0 .28rem;border-radius:5px;font-size:.77rem}
+    div[data-testid="stMainBlockContainer"] div[data-testid="stButton"] button {min-height:1.85rem;height:auto;padding:.15rem .28rem;border-radius:5px;font-size:.8rem;line-height:1.2}
     div[data-testid="stMainBlockContainer"] div[data-testid="stHorizontalBlock"] {gap:.24rem}
     div[data-testid="stMainBlockContainer"] div[data-testid="stSelectbox"] {margin-bottom:0}
     div[data-testid="stMainBlockContainer"] div[data-testid="stSelectbox"] [data-baseweb="select"]>div {min-height:1.9rem}
     div[data-testid="stMainBlockContainer"] div[data-testid="stMarkdownContainer"] p {margin:0}
     div[data-testid="stMainBlockContainer"] h4 {margin:.15rem 0}
+    .st-key-handlogger-betting [data-testid="stHorizontalBlock"] {flex-wrap:nowrap;gap:.25rem}
+    .st-key-handlogger-betting [data-testid="stColumn"] {min-width:0;width:auto;flex:1 1 0}
+    .st-key-handlogger-betting div[data-testid="stButton"] button {min-height:2.15rem;font-size:.86rem}
+    div[data-testid="stMainBlockContainer"] :is(button:focus-visible,input:focus-visible,textarea:focus-visible,label:has(input:focus-visible)) {outline:2px solid #66b6ff;outline-offset:2px}
     </style>""",unsafe_allow_html=True)
     room=st.selectbox('Room', ROOMS_V3, key='hl32_room',label_visibility='collapsed')
     high=room in ('LiveHighStakes','OnlineHighStakes')
-    ensure_npcs(c,room)
+    if not any(re.fullmatch(r'NPC\d+',player['name']) for player in room_roster(c,room)):
+        ensure_npcs(c,room)
     if not high:
         seed_player(c,'Brian Metzger',room)
         c.commit()
@@ -648,6 +687,14 @@ def _render_handlogger(c, mode):
     eligible=room_roster(c,room)
     setup_key=f'hl32_setup_{sid}'
     selected_key=f'hl32_selected_{room}'
+    picker_key=f'hl41_player_picker_{room}'
+    quick_key=f'hl40_quick_mode_{sid}'
+    if st.session_state.pop(f'hl42_reset_player_{sid}',False):
+        st.session_state[picker_key]=None
+        st.session_state[selected_key]=None
+        st.session_state[quick_key]=None
+    if selected_new := st.session_state.pop(f'hl42_select_new_{sid}',None):
+        st.session_state[picker_key]=selected_new
     ss=seat_status(c,sid)
     if setup_key not in st.session_state:
         st.session_state[setup_key]=not any(r['player_id'] for r in ss.values())
@@ -694,33 +741,36 @@ def _render_handlogger(c, mode):
                     row=c.execute('SELECT id FROM players WHERE lower(name)=lower(?)',(name,)).fetchone()
                     if row:
                         st.session_state[selected_key]=row['id']
-                        st.session_state[f'hl40_quick_mode_{sid}']=row['id']
+                        st.session_state[quick_key]=row['id']
+                        st.session_state[picker_key]=row['id']
                         st.rerun()
                     else:st.error(f'Player not found: {name}')
         with quick[-2]:
             if st.button('Player',key=f'hl40_player_{sid}',use_container_width=True):
-                st.session_state[f'hl40_quick_mode_{sid}']=None
+                st.session_state[quick_key]=None
+                st.session_state[selected_key]=None
+                st.session_state[picker_key]=None
                 st.rerun()
         with quick[-1]:
             if st.button('Empty',key=f'hl40_empty_{sid}',use_container_width=True):
-                st.session_state[f'hl40_quick_mode_{sid}']='EMPTY'
+                st.session_state[quick_key]='EMPTY'
+                st.session_state[selected_key]=None
+                st.session_state[picker_key]=None
                 st.rerun()
-        selected_mode=st.session_state.get(f'hl40_quick_mode_{sid}')
+        selected_mode=st.session_state.get(quick_key)
         if selected_mode=='EMPTY':st.caption('Empty mode: tap a seat to clear it.')
         elif selected_mode:st.caption('Shortcut selected: tap the physical seat to assign.')
-        # One native searchable selectbox: typing in it filters the roster.
-        # Keep the selection persistent across Streamlit reruns.
+        def choose_roster_player():
+            st.session_state[selected_key]=st.session_state[picker_key]
+            st.session_state[quick_key]=None
+
         options=[None]+[p['id'] for p in eligible]
-        current=selected if selected in options else None
-        chosen=st.selectbox('Find / select player',options,index=options.index(current),
+        if picker_key not in st.session_state and selected is not None:
+            st.session_state[picker_key]=selected
+        st.selectbox('Find / select player',options,
             format_func=lambda pid:'Find / select player…' if pid is None else byid[pid]['name'],
-            key=f'hl41_player_picker_{room}',label_visibility='collapsed',
+            key=picker_key,label_visibility='collapsed', on_change=choose_roster_player,
             help='Tap and type a name (e.g. Stanley or StanleyTang), then tap a seat.')
-        if chosen:
-            selected=chosen
-            st.session_state[selected_key]=chosen
-            st.session_state[f'hl40_quick_mode_{sid}']=None
-        # No second search field or redundant selection widget.
     else:
         if st.button('✎ Seats',key=f'hl32_edit_{sid}'):
             st.session_state[setup_key]=True;st.rerun()
@@ -729,9 +779,6 @@ def _render_handlogger(c, mode):
     if setup:
         nine=st.toggle('Rare 9-seat layout',value=nine,key=f'hl32_toggle_{sid}')
         st.session_state[nine_key]=nine
-    elif nine:
-        st.caption('9-seat layout · edit table to change')
-
     def short_name(name):
         return {'Garrett Adelstein':'Garrett','Andrew Robl':'Robl',
             'Linus Loeliger':'Linus','Matt Berkey':'Berkey',
@@ -777,20 +824,28 @@ def _render_handlogger(c, mode):
         st.session_state[pick_key]=None
     elif seat_choice!=st.session_state.get(pick_key):
         st.session_state[pick_key]=seat_choice
-        quick_mode=st.session_state.get(f'hl40_quick_mode_{sid}')
+        quick_mode=st.session_state.get(quick_key)
         if setup and quick_mode=='EMPTY':
             record_seat_change(c,sid,seat_choice,'empty')
             st.session_state[f'hl42_reset_pick_{sid}']=True
             st.rerun()
         elif setup and (quick_mode or selected):
-            record_seat_change(c,sid,seat_choice,'assign',quick_mode or selected)
+            try:
+                record_seat_change(c,sid,seat_choice,'assign',quick_mode or selected,reject_duplicate=True)
+            except ValueError as exc:
+                st.session_state[f'hl42_seat_notice_{sid}']=str(exc)
+            else:
+                st.session_state[f'hl42_reset_player_{sid}']=True
+                st.session_state.pop(f'hl32_manage_{sid}',None)
             st.session_state[f'hl42_reset_pick_{sid}']=True
             st.rerun()
         else:
             st.session_state[f'hl32_manage_{sid}']=seat_choice
             st.rerun()
 
-    if setup:seat_diagram()
+    if notice := st.session_state.pop(f'hl42_seat_notice_{sid}',None):
+        st.warning(notice)
+    seat_diagram()
     if setup:
         with st.expander('Add new player',expanded=False):
             with st.form(f'hl32_new_{room}'):
@@ -799,15 +854,12 @@ def _render_handlogger(c, mode):
                     try:
                         pid=new_player(c,canonical_player_name(name),room)
                         st.session_state[selected_key]=pid
+                        st.session_state[quick_key]=None
+                        st.session_state[f'hl42_select_new_{sid}']=pid
                         st.rerun()
                     except ValueError as exc:st.error(str(exc))
         if st.button('Fill NPCs',key=f'hl32_npcs_{sid}'):
-            used={r['player_id'] for r in ss.values() if r['player_id']}
-            npcs=[p['id'] for p in eligible if re.fullmatch(r'NPC\d+',p['name'])]
-            for n in range(1,10 if nine else 9):
-                if not ss[n]['player_id']:
-                    pid=next((x for x in npcs if x not in used),None)
-                    if pid:record_seat_change(c,sid,n,'assign',pid);used.add(pid)
+            fill_empty_npcs(c,sid,visible)
             st.rerun()
     managed=st.session_state.get(f'hl32_manage_{sid}')
     if setup and managed in range(1,10) and (nine or managed!=9):
@@ -853,42 +905,80 @@ def _render_handlogger(c, mode):
     div[data-testid="stButton"] button {min-height:2.1rem;}
     div[data-testid="stHorizontalBlock"] div[data-testid="stColumn"]:has(button[kind="secondary"]) button {font-weight:700}
     .hl37-row{display:flex;align-items:center;gap:7px;padding:5px 7px;border-bottom:1px solid #46514c;font-size:13px}
-    .hl37-pos{min-width:48px;font-weight:700}.hl37-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .hl37-chip{padding:3px 7px;border-radius:6px;color:white;font-weight:750;white-space:nowrap}
+    .hl37-pos{min-width:36px;font-weight:700}.hl37-name{flex:1;min-width:0;overflow-wrap:anywhere}
+    .hl37-chip{max-width:55%;padding:3px 7px;border-radius:6px;color:white;font-weight:750;overflow-wrap:anywhere}
     .hl37-R{background:#149b82}.hl37-C{background:#227bd7}.hl37-A{background:#d6b63c;color:#171717}
     .hl37-F,.hl37-X{background:#59616a}.hl37-round{color:#9aafac;font-size:12px;padding:6px 2px}
     </style>""",unsafe_allow_html=True)
     if st.session_state.pop(prefix+'clear_amount_next',False):
         st.session_state.pop(prefix+'amount_txt',None)
-    st.markdown('**Action**  ·  A / R / C')
+    if st.session_state.pop(prefix+'reset_wager_widgets', False):
+        for key in list(st.session_state):
+            if key.startswith(prefix+'wager_'):
+                st.session_state.pop(key)
     seat_map={n:r['player_id'] for n,r in ss.items() if (nine or n!=9) and r['active'] and r['player_id']}
     events_key=prefix+'actions'
     if events_key not in st.session_state:st.session_state[events_key]=[]
     action_log=st.session_state[events_key]
-    with st.expander('Dealer / positions',expanded=False):
-        button_hint=st.selectbox('Dealer button',[None]+list(seat_map),
-            format_func=lambda n:'Unknown' if n is None else f'Seat {n}',
-            key=prefix+'button_hint',label_visibility='collapsed')
-    # Persist the last dealer selection even while the control is collapsed.
     button_hint=st.session_state.get(prefix+'button_hint')
     position_by_id={}
     if button_hint is not None and len(seat_map)>=2:
         position_by_id,_=positions(seat_map,button_hint)
     if prefix+'next_stage' in st.session_state:
         st.session_state[prefix+'street']=st.session_state.pop(prefix+'next_stage')
-    stage=st.segmented_control('Street',['preflop','flop','turn','river'],default='preflop',key=prefix+'street',format_func=lambda x:x.title())
-    # Players who folded on earlier streets cannot reappear on later streets.
-    prior_folds=set()
-    for previous in ('preflop','flop','turn','river'):
-        if previous==stage:break
-        previous_order=actor_order({n:pid for n,pid in seat_map.items() if n not in prior_folds},button_hint,previous)
-        previous_state=status(action_log,previous_order,previous)
-        prior_folds.update(previous_state['inferred_folds'])
-        prior_folds.update(e['seat'] for e in action_log if e['street']==previous and e['action']=='fold')
-    order=actor_order({n:pid for n,pid in seat_map.items() if n not in prior_folds},button_hint,stage)
-    current=status(action_log,order,stage)
+    if prefix+'street' not in st.session_state:
+        st.session_state[prefix+'street']='preflop'
+    stage=st.session_state.get(prefix+'street') or 'preflop'
+    order,current=street_status(action_log,seat_map,button_hint,stage)
     street_actions=[e for e in action_log if e['street']==stage]
-    if button_hint is None:st.caption('D unknown · seat order provisional')
+    with st.container(key='handlogger-betting'):
+        st.markdown(f'**{stage.title()} action**')
+        if current['pending']:
+            acting=st.selectbox('Acting player',current['pending'],
+                format_func=lambda n:f'{byid[seat_map[n]]["name"]} · S{n}',
+                key=prefix+f'acting_{stage}_{len(street_actions)}',label_visibility='collapsed',
+                help='Choose the next actor. Selecting a later player infers folds for skipped seats.')
+            pid=seat_map[acting]
+            choices=action_choices(action_log,stage)
+            for col,action in zip(st.columns(4,gap='small'),('A','R','C','F')):
+                with col:
+                    if st.button(ACTION_LABELS[choices[action]],
+                                 key=prefix+f'fast_{stage}_{len(street_actions)}_{acting}_{action}',
+                                 use_container_width=True):
+                        try:
+                            st.session_state[events_key]=append_action(
+                                action_log,order,stage,acting,action,pid,byid[pid]['name'],position_by_id.get(pid))
+                            st.rerun()
+                        except ValueError as exc:
+                            st.warning(str(exc))
+        else:
+            st.caption('Street complete' if seat_map else 'Assign players to record actions.')
+        x1,x2=st.columns(2,gap='small')
+        with x1:
+            if st.button('↶ Undo',key=prefix+'undo',disabled=not action_log,use_container_width=True):
+                st.session_state[events_key]=action_log[:-1]
+                st.session_state[prefix+'reset_wager_widgets']=True
+                st.rerun()
+        with x2:
+            if st.button('Next street →',key=prefix+f'close_{stage}',use_container_width=True):
+                # Skipped players remain inferred rather than observed folds.
+                inferred=[]
+                for n in current['pending']:
+                    pid=seat_map[n]
+                    inferred.append({'type':'action','street':stage,'seat':n,'player_id':pid,
+                        'player':byid[pid]['name'],'position':position_by_id.get(pid),'action':'fold',
+                        'amount':None,'inferred':True,'capture_version':'4.2'})
+                st.session_state[events_key]=action_log+inferred
+                next_street={'preflop':'flop','flop':'turn','turn':'river'}.get(stage)
+                if next_street:st.session_state[prefix+'next_stage']=next_street
+                st.rerun()
+    st.segmented_control('Street',['preflop','flop','turn','river'],
+        key=prefix+'street',format_func=lambda x:x.title())
+    with st.expander('Dealer / positions',expanded=False):
+        st.selectbox('Dealer button',[None]+list(seat_map),
+            format_func=lambda n:'Unknown' if n is None else f'Seat {n}',
+            key=prefix+'button_hint',label_visibility='collapsed')
+        if button_hint is None:st.caption('Dealer unknown · seat order provisional')
     if street_actions:
         for idx,a in enumerate(street_actions):
             code={'bet':'R','raise':'R','call':'C','all_in':'A','fold':'F','check':'X'}.get(a['action'],'X')
@@ -898,84 +988,54 @@ def _render_handlogger(c, mode):
             st.markdown(f'<div class="hl37-row"><span class="hl37-pos">{html.escape(str(a.get("position") or "S"+str(a["seat"])))}</span><span class="hl37-name">{html.escape(a["player"])}</span><span class="hl37-chip hl37-{code}">{code} {html.escape(title)}{amt}</span></div>',unsafe_allow_html=True)
     if current['inferred_folds']:
         st.caption('Inferred folds: '+', '.join(byid[seat_map[n]]['name'] for n in current['inferred_folds'] if n in seat_map))
-    if current['pending']:
-        
-        for n in current['pending']:
-            pid=seat_map[n];name=byid[pid]['name']
-            cols=st.columns([4.5,1,1,1],gap='small')
-            with cols[0]:st.markdown(('▸ ' if n==current['pending'][0] else '')+f'{html.escape(name[:13])} <small>S{n}</small>',unsafe_allow_html=True)
-            for col,action in zip(cols[1:],('A','R','C')):
-                with col:
-                    if st.button(action,key=prefix+f'fast_{stage}_{len(street_actions)}_{n}_{action}',use_container_width=True):
-                        try:
-                            st.session_state[events_key]=append_action(action_log,order,stage,n,action,pid,name,position_by_id.get(pid))
-                            st.rerun()
-                        except ValueError as exc:st.warning(str(exc))
-    else:st.caption('Street complete')
-    x1,x2=st.columns(2)
-    with x1:
-        if st.button('↶ Undo',key=prefix+'undo',disabled=not action_log,use_container_width=True):
-            st.session_state[events_key]=action_log[:-1];st.rerun()
-    with x2:
-        if st.button('Next street →',key=prefix+f'close_{stage}',use_container_width=True):
-            # Skipped players remain inferred rather than observed folds.
-            for n in current['pending']:
-                pid=seat_map[n]
-                action_log.append({'type':'action','street':stage,'seat':n,'player_id':pid,
-                    'player':byid[pid]['name'],'position':position_by_id.get(pid),'action':'fold',
-                    'amount':None,'inferred':True,'capture_version':'4.2'})
-            st.session_state[events_key]=action_log
-            next_street={'preflop':'flop','flop':'turn','turn':'river'}.get(stage)
-            if next_street:st.session_state[prefix+'next_stage']=next_street
-            st.rerun()
-    st.markdown('**Board**')
-    board_key=prefix+'board'
-    if board_key not in st.session_state:st.session_state[board_key]=['','','','','']
-    board=list(st.session_state[board_key]);target_key=prefix+'target'
-    if target_key not in st.session_state:st.session_state[target_key]=next((i for i,v in enumerate(board) if not v),0)
-    target=st.session_state[target_key]
-    symbols={'s':'♠','h':'♥','d':'♦','c':'♣'}
-    def card_label(i):
-        card=board[i];return f'{card[0]}{symbols[card[1]]}' if len(card)==2 else '＋'
-    slot_cols=st.columns(5,gap='small')
-    for i,col in enumerate(slot_cols):
-        with col:
-            if st.button(card_label(i),key=prefix+f'slot_{i}',use_container_width=True,type='primary' if target==i else 'secondary'):
-                st.session_state[target_key]=i;st.session_state[prefix+'picker_open']=True;st.rerun()
-    
-    def put_card(candidate):
-        if candidate in [v for i,v in enumerate(board) if i!=target]:
-            st.warning('That card is already on the board.');return
-        board[target]=candidate;st.session_state[board_key]=board
-        st.session_state[target_key]=next((i for i in range(target+1,5) if not board[i]),next((i for i,v in enumerate(board) if not v),4))
-        st.session_state[prefix+'picker_open']=False
-        st.rerun()
-    if st.session_state.get(prefix+'picker_open',False):
-        picker=st.radio('Card picker',['PokerCruncher · compact','GTO+ · 52-card grid'],horizontal=True,key=prefix+'picker')
-        if picker.startswith('PokerCruncher'):
-            ranks=list('AKQJT98765432')
-            rank=st.pills('Rank',ranks,selection_mode='single',key=prefix+'rank')
-            cols=st.columns(4,gap='small')
-            for col,(symbol,code) in zip(cols,[('♠','s'),('♥','h'),('♣','c'),('♦','d')]):
-                with col:
-                    if st.button(symbol,key=prefix+'suit_'+code,use_container_width=True):
-                        if not rank:st.warning('Select a rank first.')
-                        else:put_card(rank+code)
-        else:
-            # 13 rows x 4 suits, one tap per card, matching the GTO+ layout.
-            for rank in 'AKQJT98765432':
-                cols=st.columns(4,gap='small')
-                for col,(symbol,code) in zip(cols,[('♥','h'),('♣','c'),('♦','d'),('♠','s')]):
-                    candidate=rank+code
-                    with col:
-                        if st.button(rank+symbol,key=prefix+'grid_'+candidate,use_container_width=True,
-                                     disabled=candidate in [v for i,v in enumerate(board) if i!=target]):
-                            put_card(candidate)
-    if st.session_state.get(prefix+'picker_open',False) and st.button('× Close picker',key=prefix+'close_picker'):
-        st.session_state[prefix+'picker_open']=False;st.rerun()
-    if any(board) and st.button('Clear board',key=prefix+'clear_board'):
-        st.session_state[board_key]=['']*5;st.session_state[target_key]=0;st.rerun()
-    board=list(st.session_state[board_key])
+    correction_key=prefix+'correction'
+    if action_log:
+        def recorded_label(number,event):
+            amount=f' · ${event["amount"]:,}' if event.get('amount') is not None else ''
+            inferred=' (inferred)' if event.get('inferred') else ''
+            return (f'{number+1}. {event["street"].title()} · S{event["seat"]} {event["player"]} · '
+                    f'{ACTION_LABELS[event["action"]]}{amount}{inferred}')
+
+        with st.expander('Correct an action'):
+            proposal=st.session_state.get(correction_key)
+            index=st.selectbox('Recorded action',list(range(len(action_log))),
+                format_func=lambda i:recorded_label(i,action_log[i]),key=prefix+'correction_index',
+                disabled=proposal is not None)
+            replacement=st.selectbox('Corrected action',list(correction_choices(action_log,index)),
+                format_func=ACTION_LABELS.__getitem__,key=prefix+f'corrected_kind_{index}',
+                disabled=proposal is not None)
+            if proposal is None:
+                if st.button('Review correction',key=prefix+'review_correction'):
+                    try:
+                        repaired,discarded=replay_correction(action_log,seat_map,button_hint,index,replacement)
+                    except ValueError as exc:
+                        st.warning(str(exc))
+                    else:
+                        st.session_state[correction_key]=(list(map(dict,action_log)),seat_map.copy(),
+                            button_hint,repaired,discarded)
+                        st.rerun()
+            else:
+                before,original_seats,original_button,repaired,discarded=proposal
+                if discarded:
+                    st.warning('The corrected sequence would discard these later actions:')
+                    for number,event in discarded:
+                        st.write(recorded_label(number,event))
+                else:
+                    st.caption('The corrected sequence keeps every later action.')
+                if st.button('Confirm correction',key=prefix+'confirm_correction'):
+                    if (before,original_seats,original_button)==(action_log,seat_map,button_hint):
+                        st.session_state[events_key]=repaired
+                        st.session_state[prefix+'reset_wager_widgets']=True
+                        st.session_state.pop(correction_key)
+                        st.rerun()
+                    st.warning('The draft changed. Cancel and review the correction again.')
+                if st.button('Cancel correction',key=prefix+'cancel_correction'):
+                    st.session_state.pop(correction_key)
+                    st.rerun()
+    board, hole_cards = render_hand_cards(prefix, stage, seat_map, byid)
+    has_hole_cards = any(
+        observation_card(card) for seat in hole_cards['seats'] for card in seat['cards']
+    )
 
 
     # Deferred amount entry: only wagers, never callers. No mandatory sizes.
@@ -1017,17 +1077,14 @@ def _render_handlogger(c, mode):
         if any(board[3:]) and not all(board[:3]):warnings.append('Turn/river entered without a complete flop.')
         if board[4] and not board[3]:warnings.append('River entered without a turn.')
         inferred_events=[]
-        eliminated=set()
         for street in ('preflop','flop','turn','river'):
-            street_order=actor_order({n:pid for n,pid in seat_map.items() if n not in eliminated},button_hint,street)
-            state=status(action_log,street_order,street)
+            _,state=street_status(action_log,seat_map,button_hint,street)
             for n in state['inferred_folds']:
                 inferred_events.append({'type':'action','street':street,'seat':n,'player_id':seat_map[n],
                     'player':byid[seat_map[n]]['name'],'action':'fold','amount':None,'inferred':True})
-            eliminated.update(state['inferred_folds'])
-            eliminated.update(e['seat'] for e in action_log if e['street']==street and e['action']=='fold')
         parsed={'events':[e for street in ('preflop','flop','turn','river') for e in ([b for b in board_events if b['street']==street]+[dict(a) for a in action_log if a['street']==street]+[dict(a) for a in inferred_events if a['street']==street])], 'warnings':warnings,
             'parser_version':'4.1-action-first','complete':False,'room':room,'inferred_button':button_hint,
+            OBSERVATIONS_KEY: hole_cards,
             'table_snapshot':{str(n):{'player_id':r['player_id'],
                 'name':byid[r['player_id']]['name'],'dealt_in':bool(r['active']),
                 'stack_estimate':None if high else r.get('stack_estimate')}
@@ -1036,7 +1093,7 @@ def _render_handlogger(c, mode):
                 and not re.fullmatch(r'NPC\d+',byid[r['player_id']]['name'])]}
         if raw.strip():
             parsed['supplemental_notes']=raw
-            if not action_log and not board_events:
+            if not action_log and not board_events and not has_hole_cards:
                 legacy=parse_with_seat_anchor(raw,eligible,seat_map)
                 parsed['events']=legacy['events']
                 parsed['warnings']+=legacy['warnings']
@@ -1046,17 +1103,7 @@ def _render_handlogger(c, mode):
 
     if st.button('Preview hand',use_container_width=True,key=prefix+'preview'):
         st.session_state[prefix+'show_preview']=True
-    if st.session_state.get(prefix+'show_preview'):
-        parsed=build_parsed()
-        for street in ('preflop','flop','turn','river'):
-            related=[e for e in parsed['events'] if e.get('street')==street]
-            if related:
-                st.markdown('**'+street.title()+'**')
-                for e in related:
-                    if e['type']=='board':st.write('Board: '+' '.join(e['cards']))
-                    else:st.write(f'S{e.get("seat","?")} · {e.get("player","Unknown")}: {e["action"]}' + (f' ${e["amount"]:g}' if e.get('amount') is not None else ''))
-        for w in parsed['warnings']:st.warning(w)
-    has_content=bool(action_log or any(board) or raw.strip())
+    has_content=bool(action_log or any(board) or has_hole_cards or raw.strip())
     if st.button('Save hand → Next hand',type='primary',use_container_width=True,
                  disabled=not has_content,key=prefix+'save'):
         parsed=build_parsed()
@@ -1081,6 +1128,17 @@ def _render_handlogger(c, mode):
             st.rerun()
     if st.button('Discard current hand / Start blank',key=prefix+'discard'):
         st.session_state[prefix+'reset_pending']=True;st.rerun()
+    if st.session_state.get(prefix+'show_preview'):
+        parsed=build_parsed()
+        with st.container(key='handlogger-recap'):
+            for street in ('preflop','flop','turn','river'):
+                related=[e for e in parsed['events'] if e.get('street')==street]
+                if related:
+                    st.markdown('**'+street.title()+'**')
+                    for e in related:
+                        if e['type']=='board':st.write('Board: '+' '.join(e['cards']))
+                        else:st.write(f'S{e.get("seat","?")} · {e.get("player","Unknown")}: {e["action"]}' + (f' ${e["amount"]:g}' if e.get('amount') is not None else ''))
+            for w in parsed['warnings']:st.warning(w)
     with st.expander('Hand Library · Backup · New session'):
         hands=c.execute("""SELECT h.* FROM hands h JOIN sessions s ON s.id=h.session_id
             WHERE s.room=? ORDER BY h.created_at DESC LIMIT 100""",(room,)).fetchall()
@@ -1088,6 +1146,20 @@ def _render_handlogger(c, mode):
         for h in hands[:15]:
             with st.expander(f'{h["created_at"][:16]} · {h["raw_text"][:65]}'):
                 st.write(h['raw_text'])
+                try:
+                    saved = json.loads(h['parsed_json'])
+                except (ValueError, TypeError):
+                    continue
+                observations = saved.get(OBSERVATIONS_KEY) if isinstance(saved, dict) else None
+                if isinstance(observations, dict) and observations.get('version') == 1:
+                    for seat in observations['seats']:
+                        cards = [
+                            ('Unknown' if card['status'] == 'unknown' else
+                             card_label(observation_card(card)) +
+                             (' (inferred)' if card['status'] == 'inferred' else ''))
+                            for card in seat['cards']
+                        ]
+                        st.text(f'S{seat["seat"]} · {" · ".join(cards)}')
         st.download_button('Download HandLogger JSON backup',export_31(c),
             file_name='mct_handlogger_rev4_0_backup.json',mime='application/json',use_container_width=True)
         if st.button('Start new table session',key=f'hl32_newsession_{sid}'):
