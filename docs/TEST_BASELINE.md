@@ -1,6 +1,18 @@
 # MCT test baseline
 
-## Current baseline — MCT-005
+## Current baseline — MCT-006
+
+The exact starting commit `9236d98` supplied 196 repository tests and nine Playwright tests. The pilot adds 42 offline orchestration tests covering leased execution, recovery, structured contracts, actor and approval gates, synthetic repair routing, audit views, and read-only GitHub verification.
+
+| Suite | Selected | Passed | Failed | Skipped | Collection errors |
+|---|---:|---:|---:|---:|---:|
+| Default repository suite | 238 | 238 | 0 | 0 | 0 |
+| Regression selection | 234 | 234 | 0 | 0 | 0 |
+| Offline AppTest selection | 4 | 4 | 0 | 0 | 0 |
+
+The repository and Playwright evidence for the published candidate are in [exact-head draft PR checks](https://github.com/DrBrianMetzger/montana-cash-trainer/pull/1/checks). The [agent report](MCT-006_AGENT_EXECUTION.md) separates the real delegated requirements handoff from the simulated role outputs in automated tests. Hosted staging, live Supabase recovery and production release remain separately authorized gates.
+
+## Historical baseline — MCT-005
 
 The exact starting commit `996996d` passed all 182 repository tests. The candidate adds 14 staging tests for deterministic initialization, clean restart, startup identity, blocked shared credentials, redirect and network boundaries, and migration command validation. The existing four AppTests remain in the default suite.
 

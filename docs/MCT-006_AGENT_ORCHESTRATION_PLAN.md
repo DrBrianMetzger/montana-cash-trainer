@@ -39,3 +39,7 @@ Separate role credentials and enforce per-role permissions outside the role prom
 4. **Run one supervised pilot.** Use a synthetic work item to exercise the five role handoffs, record actual repair attempts, then simulate an unauthorized promotion and verify it is rejected. Report role identities, approvals and audit evidence. Expand the pilot only after owner review.
 
 Done means an operator can stop and restart the pilot without losing an approval, repeating a mutation or promoting the wrong candidate. The audit record can reconstruct every state transition and link each release criterion to exact evidence. Unauthorized operators and role identities cannot approve their own work or deploy. Production release controls remain a human decision.
+
+## Implemented pilot
+
+The local state engine, command and spool execution adapters, read-only GitHub evidence, and operator commands are documented in the [orchestration runbook](MCT-006_ORCHESTRATION_RUNBOOK.md). The [execution report](MCT-006_AGENT_EXECUTION.md) records a real delegated requirements handoff and separates it from the simulated end-to-end system test. Production release and unattended provider execution remain separately authorized.

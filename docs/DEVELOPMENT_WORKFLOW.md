@@ -38,3 +38,7 @@ Confirm the live deployment target, review workflow permissions, and assign appr
 ## Browser acceptance
 
 Run the separate Playwright suite using [Browser QA](BROWSER_QA.md). The suite uses synthetic data and an isolated Streamlit process. The pull-request browser job verifies the exact candidate and publishes **mct-browser-evidence** with screenshots, diagnostics, structured observations and JUnit results. See [Design standards](DESIGN_STANDARDS.md) for the visual acceptance and reference approval criteria.
+
+## Persistent orchestration
+
+Use the [MCT-006 runbook](MCT-006_ORCHESTRATION_RUNBOOK.md) for the local assignment CLI, role execution and exact-head evidence. The API for a future graphical interface uses the same versioned state engine and keeps poker application data separate.
