@@ -14,4 +14,8 @@ Require deterministic replays for relevant position, legal action, card visibili
 
 ## Product owner decisions
 
-Confirm six-max early-position terminology across Pluribus and HandLogger, live cap and rake details by room, and treatment of straddles, antes, all-ins and partial histories when those rules affect a feature.
+Confirm live cap and rake details by room and treatment of straddles, antes, all-ins and partial histories when those rules affect a feature.
+
+## Six-handed naming
+
+MCT-003 uses UTG as the canonical six-handed early-position label and accepts LJ as an alias when the six-handed context is established. Source observations keep their original labels. See [Position naming and mapping](POSITION_MAPPING.md).

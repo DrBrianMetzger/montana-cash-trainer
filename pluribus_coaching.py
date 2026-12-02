@@ -1,6 +1,7 @@
 """Evidence-aware, lightweight decision coaching. No solver or external AI required."""
 from __future__ import annotations
 from pluribus_action_context import reconstruct, STREETS
+from poker_positions import canonical_position
 
 
 def legal_decision(raw):
@@ -58,7 +59,7 @@ def coaching(hand,seat,at,bb,guess=None,actual=None,position=None,helena=True):
                       'Against a large bet or raise, tighten bluff-catching unless the opponent has demonstrated enough bluffs; against sticky calling ranges, shift bets toward hands that can be called by worse.',
                       'Do not automatically copy the Pluribus action: six-max historical strategy and an $800-capped Montana live game have different incentives.']
     return {'street':street,'cards':cards,'hand_type':classify_cards(cards),'board':board_cards,'pot_bb':pot,
-            'to_call_bb':to_call,'position':position or 'not verified','history':history,'theory':notes,'helena':helena_notes}
+            'to_call_bb':to_call,'position':canonical_position(position, len(hand['players'])) or 'not verified','history':history,'theory':notes,'helena':helena_notes}
 
 
 def render_coaching(hand,seat,at,bb,guess=None,actual=None,position=None,key='coach'):

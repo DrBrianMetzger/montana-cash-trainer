@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 import streamlit as st
 from handlogger_engine import actor_order, status, append_action
+from poker_positions import SIX_MAX_PREFLOP, canonical_position
 
 ROOMS = ["Helena", "Cat's Paw", "Zebra", "High Stakes"]
 DB_PATH = Path('data/handlogger.sqlite3')
 SEED = [('Trevor',['Helena',"Cat's Paw"]),('Kyle Wilson',[]),('Andrew McDonald',[]),('Brian Metzger',[])]
-POSITION_ORDER = {3:['BTN','SB','BB'],4:['CO','BTN','SB','BB'],5:['HJ','CO','BTN','SB','BB'],6:['UTG','HJ','CO','BTN','SB','BB'],7:['UTG','LJ','HJ','CO','BTN','SB','BB'],8:['UTG','UTG1','LJ','HJ','CO','BTN','SB','BB'],9:['UTG','UTG1','UTG2','LJ','HJ','CO','BTN','SB','BB']}
+POSITION_ORDER = {3:['BTN','SB','BB'],4:['CO','BTN','SB','BB'],5:['HJ','CO','BTN','SB','BB'],6:list(SIX_MAX_PREFLOP),7:['UTG','LJ','HJ','CO','BTN','SB','BB'],8:['UTG','UTG1','LJ','HJ','CO','BTN','SB','BB'],9:['UTG','UTG1','UTG2','LJ','HJ','CO','BTN','SB','BB']}
 ALIAS = {'UTG+1':'UTG1','UTG+2':'UTG2','BU':'BTN','BUTTON':'BTN','CUT OFF':'CO','CUTOFF':'CO','HIJACK':'HJ','LOJACK':'LJ'}
 CARD = r'(?:[2-9TJQKA][cdhsCDHS])'
 
@@ -352,7 +353,9 @@ def position_map_for_anchor(seated,anchor_pid,anchor_pos):
     Does not assume any action from players whose actions were not observed.
     """
     matches=[]
-    for button in (s for s,p in seated.items() if p):
+    occupied = [seat for seat, player in seated.items() if player]
+    anchor_pos = canonical_position(anchor_pos, len(occupied))
+    for button in occupied:
         pos,error=positions(seated,button)
         if not error and pos.get(anchor_pid)==anchor_pos:matches.append((button,pos))
     if len(matches)==1:return matches[0][0],matches[0][1],None
@@ -416,7 +419,7 @@ def parse_v2(raw,known,seat_map,button=None):
                 button=inferred_button;inferred=inferred_pos;break
         if explicit and not inferred:warnings.append('Cannot infer dealer button from the stated position and lineup.')
     for pid,pos in explicit.items():
-        if inferred.get(pid) and inferred[pid]!=pos:
+        if inferred.get(pid) and inferred[pid] != canonical_position(pos, len(live_map)):
             warnings.append('Position conflict for '+next((p['name'] for p in known if p['id']==pid),pid)+f': said {pos}, table says {inferred[pid]}.')
     actions=[]
     for i,(start,end,p) in enumerate(name_matches):

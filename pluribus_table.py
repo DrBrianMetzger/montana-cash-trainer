@@ -4,6 +4,7 @@ import html
 import re
 import streamlit as st
 from pluribus_action_context import reconstruct
+from poker_positions import SIX_MAX_POSTFLOP, canonical_position
 
 # Clockwise seats around oval; positions are derived from conventional blind assignments.
 COORDS = [(50, 9), (80, 23), (80, 77), (50, 91), (20, 77), (20, 23)]
@@ -97,11 +98,11 @@ def infer_positions(hand: dict) -> list[str] | None:
     if first is None or int(first.split()[0][1:]) - 1 != (bb + 1) % 6:
         return None
     labels = [''] * 6
-    for offset, label in enumerate(['SB', 'BB', 'LJ', 'HJ', 'CO', 'BTN']):
+    for offset, label in enumerate(SIX_MAX_POSTFLOP):
         labels[(sb + offset) % 6] = label
     return labels
 
-POSITION_COLORS = {'SB':'#a84a3b', 'BB':'#a84a3b', 'LJ':'#555f8b',
+POSITION_COLORS = {'SB':'#a84a3b', 'BB':'#a84a3b', 'LJ':'#555f8b', 'UTG':'#555f8b',
                    'HJ':'#17836f', 'CO':'#17836f', 'BTN':'#edc457'}
 
 def last_aggression(hand: dict, decision_idx: int, bb: float) -> dict | None:
@@ -155,7 +156,7 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     if count != len(players):
         st.info('Visual table currently supports up to six seats.')
         return
-    # PHH seating order is preserved; without button metadata, don't fabricate BTN/CO/LJ.
+    # PHH seating order is preserved; without button metadata, don't fabricate position badges.
     hero_cards = []
     for action in hand['actions']:
         if action.startswith(f'd dh p{hero+1} '):
@@ -166,7 +167,7 @@ def render_pluribus_table(hand: dict, hero: int, decision_idx: int, bb: float, s
     seats = []
     for i, name in enumerate(players):
         x,y=COORDS[i]
-        label = positions[i] if positions else str(i+1)
+        label = canonical_position(positions[i], count) if positions else str(i+1)
         color = POSITION_COLORS.get(label, '#4b587f')
         text_color = '#17222b' if label == 'BTN' else '#ffffff'
         badge = f'<span class="pb-badge" style="background:{color};color:{text_color}">{label}</span>' if show_positions else '' 
@@ -219,7 +220,7 @@ def render_simulation_game_table(game):
         remaining.sort(key=lambda i: (i - game.bb) % n)
         names = ['UTG', 'UTG+1', 'LJ', 'HJ', 'CO']
         for i, name in zip(remaining, names[-len(remaining):] if len(remaining) <= 5 else names):
-            labels[i] = name
+            labels[i] = canonical_position(name, len(active))
     seats = []
     chips = []
     for i, p in enumerate(game.players):

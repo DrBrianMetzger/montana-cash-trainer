@@ -1,6 +1,22 @@
-# MCT-002 test baseline
+# MCT test baseline
 
-## Revision and environment
+## Current baseline — MCT-003
+
+The candidate builds on `0cb9bb2` on `mct-002-development-foundation`. The pinned environment is Python 3.12.14, Streamlit 1.68.0 and pytest 9.0.2. Run the isolated commands in [Development workflow](DEVELOPMENT_WORKFLOW.md).
+
+| Suite | Selected | Passed | Failed | Skipped | Collection errors |
+|---|---:|---:|---:|---:|---:|
+| Full suite | 167 | 167 | 0 | 0 | 0 |
+| Regression selection | 164 | 164 | 0 | 0 | 0 |
+| Offline AppTest selection | 3 | 3 | 0 | 0 | 0 |
+
+The position cases now agree with the existing six-max index convention. Twelve added cases cover alias comparisons, action order, ambiguity, source preservation and simulated table sizes. The HandLogger fixture still seeds the legacy alias and now checks the canonical name, stable player and hand IDs, room and seat restoration, and stale-write rejection against the winning fake snapshot. It exercises no production endpoint.
+
+See [Position mapping](POSITION_MAPPING.md), [Agent execution](MCT-003_AGENT_EXECUTION.md), and the [draft PR checks](https://github.com/DrBrianMetzger/montana-cash-trainer/pull/1/checks) for the exact remote candidate.
+
+## Historical baseline — MCT-002
+
+### Revision and environment
 
 GitHub `main` was `974688666373cb9551a6b3643bb01d0fd7f50b40` when implementation began. It was identical to the MCT-001 assessment revision. The unchanged source and feature branch were tested with Python 3.12.14, Streamlit 1.68.0 and pytest 9.0.2 in an isolated virtual environment with a temporary home and scrubbed process environment. The AppTests explicitly disable configured Supabase, block urllib HTTP calls, and use temporary SQLite stores. The HandLogger case also exercises the app's default seeded roster while creating a synthetic test player and hand.
 
@@ -11,15 +27,15 @@ GitHub `main` was `974688666373cb9551a6b3643bb01d0fd7f50b40` when implementation
 | Feature branch, legacy regression selection | 152 | 148 | 4 | 0 | 0 |
 | Feature branch, AppTest selection | 3 | 3 | 0 | 0 | 0 |
 
-The split runs collect the same 155 test items and deselect the other suite. Local commands are in [Development workflow](DEVELOPMENT_WORKFLOW.md). CI produces separate JUnit and collection artifacts. The regression step intentionally reports failure while the existing issues are unresolved.
+The split runs collect the same 155 test items and deselect the other suite. Local commands are in [Development workflow](DEVELOPMENT_WORKFLOW.md). CI produces separate JUnit and collection artifacts. At MCT-002 the regression step reported the existing failures listed below.
 
-## Existing failures
+### Historical failures
 
 | Test | Unchanged source | Feature branch |
 |---|---|---|
 | `test_foundation.py::test_db_roundtrip` | The legacy tests overwrote the real `streamlit` module with a stub lacking `secrets`. | Passes after fixing test isolation. Application persistence code and test assertions are unchanged. |
-| `test_position_v241.py::TestPositions::test_standard` and both `test_wraparound_sb_at_seat_*` cases | Expected `UTG` for the six-max first position, while the implementation returned `LJ`. | Same three failures. Resolve the naming contract with Product and QA. |
-| `test_rev39.py::TestPersistence::test_roundtrip_and_conflict` | The lookup by the literal seeded name returns no row. The test stops before verifying the stale-write condition. | Same failure. Verify fixture identity and the expected canonical name before changing the test or adapter. |
+| `test_position_v241.py::TestPositions::test_standard` and both `test_wraparound_sb_at_seat_*` cases | Expected `UTG` for the six-max first position, while the implementation returned `LJ`. | Same three failures at MCT-002. Resolved in MCT-003 by using canonical UTG for known six-max positions. |
+| `test_rev39.py::TestPersistence::test_roundtrip_and_conflict` | The lookup by the literal seeded name returns no row. The test stops before verifying the stale-write condition. | Same failure at MCT-002. Resolved in MCT-003 by verifying the canonical identity returned by the alias-aware seed. |
 
 ## Inventory and harness findings
 
@@ -36,7 +52,3 @@ The three revision scripts `test_rev34.py`, `test_rev35.py`, and `test_rev37.py`
 | Pluribus prediction and reveal | A synthetic two-decision hand does not show a scorecard before the final prediction. It then shows both matches and persists one local row per decision across a rerun. |
 
 Browser automation remains necessary for mobile sizing and overflow, touch and keyboard interaction, visual card and felt rendering, and native upload/download behavior. A separate staging contract suite is needed for live Supabase behavior and retention across host restarts or deployments.
-
-## Suggested MCT-003 assignment
-
-Make the required PR suite green by resolving the six-max position contract and the HandLogger snapshot test failure on a focused branch. In parallel with the defect investigation, have owners confirm runtime persistence and establish a synthetic staging schema baseline. Enable required branch checks after a repeatable green run on GitHub.

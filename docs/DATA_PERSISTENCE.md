@@ -14,4 +14,4 @@ The repository lacks complete tracked schema definitions for predictions and Hel
 
 ## Proposed staging contract
 
-Use a distinct staging app and Supabase project with synthetic data, reviewed migrations, environment-scoped credentials and explicit project identity checks. CI must be credential-free and use temporary SQLite paths. Establish separate backup and restore procedures for every store. Verify stale writes, duplicate prevention and recovery on staging before any production change. Production settings, schema, credentials and records are outside MCT-002.
+Use a distinct staging app and Supabase project with synthetic data, reviewed migrations, environment-scoped credentials and explicit project identity checks. CI must be credential-free and use temporary SQLite paths. Establish separate backup and restore procedures for every store. Verify stale writes, duplicate prevention and recovery on staging before any production change. Production settings, schema, credentials and records are outside MCT-002 and MCT-003.

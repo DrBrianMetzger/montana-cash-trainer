@@ -17,7 +17,7 @@ env -i HOME="$test_home" PATH="$PATH" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
   PYTHONDONTWRITEBYTECODE=1 "$test_python" -m pytest -p no:cacheprovider
 ```
 
-Run `python -m pytest -m acceptance` under the same isolation to reproduce the offline Streamlit checks. The pull request workflow publishes collection output and JUnit results even when tests fail. See [test baseline](TEST_BASELINE.md).
+Run `python -m pytest -m acceptance` under the same isolation to reproduce the offline Streamlit checks. The pull request workflow verifies the exact PR head SHA before testing and publishes collection output and JUnit results even when tests fail. If the target changes, verify the merge candidate separately before release approval. See [test baseline](TEST_BASELINE.md).
 
 ## Proposed issue lifecycle
 

@@ -16,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -34,8 +35,13 @@ jobs:
         run: |
           python -m pip install -r requirements-dev.txt
           python -m pip check
-      - name: Verify Python syntax
+      - name: Verify candidate SHA and Python syntax
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          checked_out_sha=$(git rev-parse HEAD)
+          test "$checked_out_sha" = "$CANDIDATE_SHA"
+          echo "Verified PR head $checked_out_sha"
           python - <<'PY'
           from pathlib import Path
           import subprocess

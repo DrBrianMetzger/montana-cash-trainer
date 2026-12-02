@@ -5,6 +5,8 @@ PHH cbr values are total committed on the current street, in chip units.
 from __future__ import annotations
 import re
 
+from poker_positions import SIX_MAX_POSTFLOP, canonical_position
+
 STREETS = ('Preflop', 'Flop', 'Turn', 'River')
 
 def fmt(value):
@@ -78,10 +80,11 @@ def action_order(hand, hero, decision_idx, bb, positions=None):
         who = last['player'] if last else 'an opponent'
         return f'Facing {fmt(info["to_call_bb"])} BB more to call after {who} acted.'
     # On a new postflop street, identify players behind hero using six-max
-    # clockwise postflop order: SB, BB, LJ, HJ, CO, BTN.
-    if info['street_index'] > 0 and positions and len(positions) == len(hand['players']):
+    # clockwise postflop order: SB, BB, UTG, HJ, CO, BTN.
+    if info['street_index'] > 0 and positions and len(positions) == len(hand['players']) == 6:
+        rank = {label: index for index, label in enumerate(SIX_MAX_POSTFLOP)}
         order = sorted((i for i in range(len(positions)) if i not in info['folded']),
-                       key=lambda i: {'SB':0,'BB':1,'LJ':2,'UTG':2,'HJ':3,'CO':4,'BTN':5}.get(positions[i], 9))
+                       key=lambda i: rank.get(canonical_position(positions[i], 6), 9))
         if hero in order:
             after = order[order.index(hero)+1:]
             if not info['records'][info['street']]:

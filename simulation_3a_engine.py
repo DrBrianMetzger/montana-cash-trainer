@@ -7,6 +7,7 @@ from itertools import combinations
 from collections import Counter
 import random
 from helena_rules import DEFAULT_ASSUMPTIONS
+from poker_positions import canonical_position
 from helena_bots import PROFILES, DecisionContext, decide
 
 CAP=800
@@ -249,7 +250,10 @@ class Game:
         order = [(self.bb + k) % len(self.players) for k in range(1, len(self.players)-2)]
         order = [j for j in order if self.players[j].dealt]
         if i not in order: return 'HJ'
-        return (['UTG','UTG+1','LJ','HJ','CO'][-len(order):] if len(order)<=5 else ['UTG']*len(order))[order.index(i)]
+        labels = ['UTG','UTG+1','LJ','HJ','CO']
+        labels = labels[-len(order):] if len(order) <= len(labels) else ['UTG'] * len(order)
+        position = labels[order.index(i)]
+        return canonical_position(position, sum(player.dealt for player in self.players))
 
     def bot_step(self):
         """Call 3C.1 policy; retain 3A as the sole authority for legal actions and chips."""

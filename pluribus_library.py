@@ -8,8 +8,10 @@ from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+from poker_positions import SIX_MAX_POSTFLOP, canonical_position
+
 RAW = 'https://raw.githubusercontent.com/uoftcprg/phh-dataset/main/data/pluribus/'
-POSITIONS = ('SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN')
+POSITIONS = SIX_MAX_POSTFLOP
 STREETS = ('Preflop', 'Flop', 'Turn', 'River')
 
 
@@ -108,11 +110,14 @@ def load_index(path='data/pluribus_index.json.gz'):
 
 
 def filter_rows(rows, position='Any', street='Any', spot='Any', opponent='Any', multiway='Any'):
+    # This index contains decisions from six-handed tables only.
+    position = canonical_position(position, 6)
+    opponent = canonical_position(opponent, 6)
     return [r for r in rows if
-            (position == 'Any' or r['position'] == position) and
+            (position == 'Any' or canonical_position(r['position'], 6) == position) and
             (street == 'Any' or r['street'] == street) and
             (spot == 'Any' or r['spot'] == spot) and
-            (opponent == 'Any' or r['opponent_position'] == opponent) and
+            (opponent == 'Any' or canonical_position(r['opponent_position'], 6) == opponent) and
             (multiway == 'Any' or r['multiway'] == (multiway == 'Multiway'))]
 
 
