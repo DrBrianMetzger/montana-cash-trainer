@@ -105,12 +105,21 @@ PICKER_STYLE = """
     display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .2rem;
 }
 [class*="_card_suits"] [data-testid="stColumn"] {width: auto; min-width: 0;}
-[class*="_card_suits"] button {width: 100%; white-space: nowrap;}
+div[data-testid="stMainBlockContainer"] [class*="_card_suits"] [data-testid="stButton"] button {
+    width: 100%; min-height: 2.65rem;
+}
+[class*="_card_suits"] button [data-testid="stMarkdownContainer"],
+[class*="_card_suits"] button p {
+    min-width: 0; overflow: visible; text-overflow: clip; white-space: normal;
+}
 [class*="_card_suits"] button .stMarkdownColoredText {
     color: #171717 !important;
     background: #fafafa;
     border-radius: 2px;
     padding-inline: 1px;
+    display: block;
+    width: max-content;
+    margin-inline: auto;
 }
 [class*="_card_suits"] [data-testid="stColumn"]:nth-child(even) button .stMarkdownColoredText {
     color: #b71c1c !important;
@@ -197,7 +206,7 @@ def render_hand_cards(prefix, stage, seat_map, players):
 
     hole_pair = None
     if count:
-        st.markdown('**Board**')
+        st.markdown('<h3 class="mct-hl-section-heading">Board</h3>', unsafe_allow_html=True)
         for index, col in enumerate(st.columns(count, gap='small')):
             with col:
                 if st.button(card_label(board[index]), key=prefix+f'slot_{index}',

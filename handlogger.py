@@ -670,6 +670,9 @@ def _render_handlogger(c, mode):
     div[data-testid="stMainBlockContainer"] div[data-testid="stSelectbox"] [data-baseweb="select"]>div {min-height:1.9rem}
     div[data-testid="stMainBlockContainer"] div[data-testid="stMarkdownContainer"] p {margin:0}
     div[data-testid="stMainBlockContainer"] h4 {margin:.15rem 0}
+    div[data-testid="stMainBlockContainer"] .mct-hl-section-heading {
+        margin:0;padding:0 0 1rem;font-size:1rem;line-height:1.35
+    }
     .st-key-handlogger-betting [data-testid="stHorizontalBlock"] {flex-wrap:nowrap;gap:.25rem}
     .st-key-handlogger-betting [data-testid="stColumn"] {min-width:0;width:auto;flex:1 1 0}
     .st-key-handlogger-betting div[data-testid="stButton"] button {min-height:2.15rem;font-size:.86rem}
@@ -932,7 +935,7 @@ def _render_handlogger(c, mode):
     order,current=street_status(action_log,seat_map,button_hint,stage)
     street_actions=[e for e in action_log if e['street']==stage]
     with st.container(key='handlogger-betting'):
-        st.markdown(f'**{stage.title()} action**')
+        st.markdown(f'<h3 class="mct-hl-section-heading">{stage.title()} action</h3>',unsafe_allow_html=True)
         if current['pending']:
             acting=st.selectbox('Acting player',current['pending'],
                 format_func=lambda n:f'{byid[seat_map[n]]["name"]} · S{n}',

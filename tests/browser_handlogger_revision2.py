@@ -282,9 +282,33 @@ def _picker_geometry(ranks, suits):
     suit_colors = suits.evaluate_all("""buttons => buttons.map(button => {
         const child = button.querySelector('[style*="color"]');
         const color = getComputedStyle(child || button).color;
-        return {label: button.innerText, color};
+        const caption = button.querySelector('[data-testid="stMarkdownContainer"] p');
+        const range = document.createRange();
+        range.selectNodeContents(caption);
+        const outer = button.getBoundingClientRect();
+        const available = caption.getBoundingClientRect();
+        const inside = [...range.getClientRects()].every(rect =>
+            rect.left >= Math.max(outer.left, available.left) - 1 &&
+            rect.right <= Math.min(outer.right, available.right) + 1 &&
+            rect.top >= outer.top - 1 && rect.bottom <= outer.bottom + 1);
+        return {label: button.innerText, color, caption_within_button: inside,
+                caption_overflow_px: caption.scrollWidth - caption.clientWidth};
     })""")
     return {"ranks": rank_geometry, "suits": suit_geometry, "suit_colors": suit_colors}
+
+
+def _visible_heading(heading):
+    return heading.evaluate("""node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const bounds = range.getBoundingClientRect();
+        const x = (bounds.left + bounds.right) / 2;
+        return [.25, .5, .65, .8, .9].map(fraction => {
+            const top = document.elementFromPoint(x, bounds.top + bounds.height * fraction);
+            return {fraction, unobscured: node.contains(top),
+                    foreground: top?.closest('[data-testid]')?.getAttribute('data-testid')};
+        });
+    }""")
 
 
 def _visible_recap(page):
@@ -384,6 +408,9 @@ def run_revision2_handlogger_mode(browser, viewport, room, execution):
         shots["action"] = _shot(page, output, stem, "action", felt)
         _assert_layout(evidence["layout"], viewport)
         expect(betting.get_by_text(re.compile("Preflop"), exact=False).first).to_be_visible()
+        preflop_heading = betting.get_by_role("heading", name="Preflop action", exact=True)
+        evidence["preflop_heading"] = _visible_heading(preflop_heading)
+        assert all(probe["unobscured"] for probe in evidence["preflop_heading"]), evidence["preflop_heading"]
         expect(betting.get_by_role("combobox", name="Acting player")).to_be_visible()
         raise_button = _button(betting, "Raise")
         _button(betting, "All in").focus()
@@ -413,6 +440,10 @@ def run_revision2_handlogger_mode(browser, viewport, room, execution):
         expect(page.get_by_role("radio", name="Flop", exact=True)).to_be_checked()
         slots = _board_slots(page)
         expect(slots).to_have_count(3)
+        board_heading = page.get_by_role("heading", name="Board", exact=True)
+        _scroll_anchor(board_heading)
+        evidence["board_heading"] = _visible_heading(board_heading)
+        assert all(probe["unobscured"] for probe in evidence["board_heading"]), evidence["board_heading"]
         slots.first.click()
         ranks = _rank(page, "A")
         suits = page.get_by_role("button", name=re.compile(r"^A[♠♥♣♦] (Spades|Hearts|Clubs|Diamonds)$"))
@@ -423,6 +454,7 @@ def run_revision2_handlogger_mode(browser, viewport, room, execution):
         assert evidence["picker"]["ranks"]["row_count"] <= (1 if viewport[0] >= 600 else 2)
         assert evidence["picker"]["suits"]["row_count"] == 1
         for item in evidence["picker"]["suit_colors"]:
+            assert item["caption_within_button"] and item["caption_overflow_px"] <= 1, item
             rgb = [int(value) for value in re.findall(r"\d+", item["color"])][:3]
             if any(suit in item["label"] for suit in ("Hearts", "Diamonds")):
                 assert rgb[0] > rgb[1] + 50 and rgb[0] > rgb[2] + 50, item
@@ -665,9 +697,9 @@ def test_revision2_replays_corrections_before_confirming_loss(browser, viewport,
         _select_option(page, "Recorded action", re.compile("Ada QA"))
         _select_option(page, "Corrected action", "All in")
         _button(page, "Review correction").click()
-        stable(page)
-        if _button(page, "Confirm correction").is_visible():
-            _button(page, "Confirm correction").click()
+        expect(page.get_by_text("The corrected sequence keeps every later action.", exact=True)).to_be_visible()
+        _button(page, "Confirm correction").click()
+        expect(rows.first.locator(".hl37-A")).to_be_visible()
         expect(rows).to_have_count(2)
         expect(rows.nth(1)).to_contain_text("Bo QA")
         expect(rows.nth(1)).to_contain_text("call")
@@ -679,7 +711,8 @@ def test_revision2_replays_corrections_before_confirming_loss(browser, viewport,
         _select_option(page, "Corrected action", "Check")
         _button(page, "Review correction").click()
         expect(_button(page, "Confirm correction")).to_be_visible()
-        expect(page.get_by_text("2. Flop · S2 Bo QA · Call", exact=True)).to_be_visible()
+        invalidated = page.locator('ol[start="2"] li').get_by_text("Flop · S2 Bo QA · Call", exact=True)
+        expect(invalidated).to_be_visible()
         assert rows.all_inner_texts() == snapshot
         _shot(page, output, stem, "correction-preview", _button(page, "Confirm correction"))
         _button(page, "Cancel correction").click()
@@ -690,7 +723,7 @@ def test_revision2_replays_corrections_before_confirming_loss(browser, viewport,
             correction.click()
         _select_option(page, "Corrected action", "Check")
         _button(page, "Review correction").click()
-        expect(page.get_by_text("2. Flop · S2 Bo QA · Call", exact=True)).to_be_visible()
+        expect(invalidated).to_be_visible()
         _button(page, "Confirm correction").click()
         expect(rows).to_have_count(1)
         expect(rows.first).to_contain_text("check")
