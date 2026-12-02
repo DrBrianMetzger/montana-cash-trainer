@@ -15,6 +15,7 @@ from pluribus_action_context import render_recap, reconstruct
 from pluribus_coaching import legal_decision, render_coaching
 from pluribus_library import load_index, filter_rows, choose_row, fetch_hand
 from pluribus_adaptive import choose_adaptive, weakest_categories
+from poker_positions import SIX_MAX_PREFLOP, canonical_position
 
 SAMPLE = '''variant = 'NT'
 ante_trimming_status = true
@@ -160,18 +161,18 @@ def render_pluribus_trainer(db=None):
         st.caption(f'{len({r["path"] for r in catalog}):,} indexed hands · {len(catalog):,} decisions · fetched on demand')
         mode=st.radio('Training mode',['Random','Targeted','Adaptive'],horizontal=True,key='pb_mode_v26')
         col1,col2=st.columns(2)
+        for filter_key in ('pb_position_v26', 'pb_opponent_v26'):
+            if st.session_state.get(filter_key) == 'LJ':
+                st.session_state[filter_key] = canonical_position(st.session_state[filter_key], 6)
         with col1:
-            position=st.selectbox('Pluribus position',['Any','LJ','HJ','CO','BTN','SB','BB'],key='pb_position_v26')
+            position=st.selectbox('Pluribus position',['Any', *SIX_MAX_PREFLOP],key='pb_position_v26')
             street_filter=st.selectbox('Street',['Any','Preflop','Flop','Turn','River'],key='pb_street_v26')
         with col2:
             spot=st.selectbox('Situation',['Any','Unopened pot','Facing an open','Facing blind raise','Facing a 3-bet','Facing a 4-bet+','No bet yet','Facing a bet'],key='pb_spot_v26')
-            opponent=st.selectbox('Last aggressor position',['Any','LJ','HJ','CO','BTN','SB','BB'],key='pb_opponent_v26')
+            opponent=st.selectbox('Last aggressor position',['Any', *SIX_MAX_PREFLOP],key='pb_opponent_v26')
         multiway=st.selectbox('Players in hand',['Any','Heads-up','Multiway'],key='pb_multiway_v26')
         # Random uses the full index by default, with optional position/spot filters.
-        eligible=filter_rows(catalog,
-                             "UTG" if position=="LJ" else position,
-                             street_filter,spot,
-                             "UTG" if opponent=="LJ" else opponent,multiway)
+        eligible=filter_rows(catalog,position,street_filter,spot,opponent,multiway)
         # Adaptive uses observed mistakes across position, street, spot and opponent.
         # Previously saved session results can be restored via the backup uploader.
         adaptive_records = list(st.session_state.pb_results.values()) + st.session_state.pb_adaptive_history
@@ -283,8 +284,14 @@ def render_pluribus_trainer(db=None):
         st.session_state.pb_index=idx;st.session_state.pb_cursor=0;st.session_state.pb_start_cursor=0;st.session_state.pb_answer=None
     h=hands[idx]; players=h['players']
     # Indexed metadata provides the exact category for each decision in the hand.
-    catalog_for_hand = {r['action_index']: r for r in catalog
-                        if h.get('_name') == 'Pluribus ' + r['path']}
+    catalog_for_hand = {
+        row['action_index']: dict(
+            row,
+            position=canonical_position(row.get('position', ''), len(players)),
+            opponent_position=canonical_position(row.get('opponent_position', ''), len(players)),
+        )
+        for row in catalog if h.get('_name') == 'Pluribus ' + row['path']
+    }
     seats=[i for i,name in enumerate(players) if name=='Pluribus']
     if not seats:
         st.warning('No Pluribus seat found. Select another hand for Pluribus prediction training.')

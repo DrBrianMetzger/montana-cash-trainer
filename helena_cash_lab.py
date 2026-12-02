@@ -10,8 +10,9 @@ import re
 import streamlit as st
 from helena_course import LESSONS, scenario, a4_scenario
 from training_db import uid
+from poker_positions import SIX_MAX_PREFLOP, canonical_position
 
-POSITIONS=('LJ','HJ','CO','BTN','SB','BB')
+POSITIONS = SIX_MAX_PREFLOP
 SEATS=((50,9),(80,23),(80,77),(50,91),(20,77),(20,23))
 SUITS={'♠':'#202a33','♣':'#202a33','♥':'#b42335','♦':'#b42335'}
 PROFILES={
@@ -33,8 +34,9 @@ def _esc(value): return html.escape(str(value))
 
 def _table(s,profile):
     """Shared visual vocabulary with Pluribus; do not invent observed action/stack."""
-    hero=POSITIONS.index(s['position']) if s['position'] in POSITIONS else 0
-    villain=POSITIONS.index('BTN') if 'BTN' in s['question'] and s['position']!='BTN' else (hero+2)%6
+    position = canonical_position(s['position'], 6)
+    hero=POSITIONS.index(position) if position in POSITIONS else 0
+    villain=POSITIONS.index('BTN') if 'BTN' in s['question'] and position!='BTN' else (hero+2)%6
     if villain==hero: villain=(hero+1)%6
     seats=[]
     for i,pos in enumerate(POSITIONS):
@@ -112,7 +114,7 @@ def _render_training(db):
         _next(lesson)
     st.session_state.hl_started=True
     s=st.session_state.hl_hand
-    st.markdown(f'**{_esc(lesson)}** · {_esc(s["street"])} · {_esc(s["position"])} · 1/2 NL')
+    st.markdown(f'**{_esc(lesson)}** · {_esc(s["street"])} · {_esc(canonical_position(s["position"], 6))} · 1/2 NL')
     with st.expander('Previous action / decision setup',expanded=True):
         st.write(s['question'])
         st.caption('The original course supplies a situation summary, not a complete hand-history log. Unknown seats, bets and stacks are not reconstructed.')

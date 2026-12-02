@@ -1,0 +1,6 @@
+variant = 'NT'
+hand = 9001
+players = ['Pluribus', 'Synthetic Opponent']
+blinds_or_straddles = [1, 2]
+starting_stacks = [200, 200]
+actions = ['d dh p1 AsKd', 'd dh p2 QhJc', 'p1 cc', 'p2 cc', 'd db 2c3d4h', 'p2 cbr 2', 'p1 f']

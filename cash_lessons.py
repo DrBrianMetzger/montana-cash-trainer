@@ -172,4 +172,4 @@ def render_cash_lessons(db=None):
         st.divider()
         st.subheader('Lesson progress')
         st.metric('Recorded lesson decisions', len(rows))
-        st.caption('These are coaching-baseline decisions, not GTO accuracy or Pluribus prediction accuracy. Download the complete backup from the sidebar.')
+        st.caption('These are coaching-baseline decisions, not GTO accuracy or Pluribus prediction accuracy. Download the local training backup from the sidebar.')

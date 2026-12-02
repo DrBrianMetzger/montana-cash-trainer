@@ -5,6 +5,7 @@ from __future__ import annotations
 import json, sqlite3, uuid
 from datetime import datetime,timezone
 from pathlib import Path
+from mct_staging import database_path
 
 SOURCES={'helena_drill','pokerbench','pluribus','montana_live','simulated_table','solver'}
 
@@ -12,7 +13,7 @@ def utcnow(): return datetime.now(timezone.utc).isoformat()
 
 class HandHistory:
     def __init__(self,path=None):
-        self.path=str(path or Path(__file__).with_name('mct_evidence.sqlite3'))
+        self.path=str(path or database_path('mct_evidence.sqlite3', Path(__file__).with_name('mct_evidence.sqlite3')))
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS evidence (id TEXT PRIMARY KEY, created_utc TEXT NOT NULL, source TEXT NOT NULL, hand_id TEXT, category TEXT, payload TEXT NOT NULL)')
             db.execute('CREATE INDEX IF NOT EXISTS evidence_source_idx ON evidence(source)')

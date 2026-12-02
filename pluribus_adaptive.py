@@ -7,6 +7,9 @@ from collections import defaultdict
 from math import log1p
 import random
 
+from poker_positions import canonical_position
+
+POSITION_FIELDS = ('position', 'opponent_position')
 FIELDS = ('position', 'street', 'spot', 'opponent_position')
 
 
@@ -19,10 +22,14 @@ def normalize_record(record):
         confidence = max(1, min(5, int(confidence)))
     except (ValueError, TypeError):
         confidence = 3
+    # Position metadata in Pluribus history comes from the six-max index.
+    fields = {key: record.get(key) or '' for key in FIELDS}
+    for field in POSITION_FIELDS:
+        fields[field] = canonical_position(fields[field], 6)
     return {
         'correct': record.get('guess') == record.get('actual'),
         'confidence': confidence,
-        **{k: record.get(k) or '' for k in FIELDS},
+        **fields,
     }
 
 
@@ -55,7 +62,10 @@ def priority(row, stats):
     parts = []
     for field, weight in [('position', 0.22), ('street', 0.28),
                           ('spot', 0.38), ('opponent_position', 0.12)]:
-        group = stats.get((field, row.get(field)))
+        value = row.get(field)
+        if field in POSITION_FIELDS:
+            value = canonical_position(value, 6)
+        group = stats.get((field, value))
         if not group:
             continue
         n = group['n']

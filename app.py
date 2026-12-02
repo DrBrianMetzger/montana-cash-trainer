@@ -1,9 +1,12 @@
 from helena_bot import HelenaLimpCaller
 """Montana Cash Game Trainer 1.1 — unified application."""
 import json
+import os
+import sqlite3
 from pathlib import Path
 import streamlit as st
 from training_db import TrainingDB, uid, now
+from mct_staging import FIXTURES, active_config
 from leak_exploit_finder import render_leak_exploit_finder
 from handlogger import render_handlogger
 from personas import DEFAULTS, default_profile, validate_profile, POSITIONS, RANGE_TYPES
@@ -17,7 +20,7 @@ from helena_cash_lab import render_helena_cash_lab
 from adaptive_drills import render_adaptive_drills
 from mastery_dashboard import render_mastery_dashboard
 from solver_explorer import render_solver_explorer
-from pluribus_trainer import render_pluribus_trainer
+from pluribus_trainer import parse_hand, render_pluribus_trainer
 from pluribus_dashboard import render_pluribus_dashboard
 from gto_library import render_gto_library, KEY as GTO_KEY
 
@@ -34,7 +37,21 @@ def render_high_stakes_room(db):
 
 
 st.set_page_config(page_title='Montana Cash Game Trainer',page_icon='♠',layout='wide')
-db=TrainingDB()
+staging = active_config()
+if staging is None and (
+    os.environ.get('MCT_DEPLOYMENT_ENV') == 'staging'
+    or 'MCT_STAGING_MODE' in os.environ
+    or os.environ.get('MCT_HANDLOGGER_STORAGE') == 'staging-snapshot'
+):
+    st.error('Start staging through staging_app.py so its environment can be validated.')
+    st.stop()
+if staging:
+    db = TrainingDB(staging.data_dir / 'trainer.sqlite3', cloud_enabled=False)
+    if 'pb_hands' not in st.session_state:
+        source = (FIXTURES / 'pluribus.phh').read_text(encoding='utf-8')
+        st.session_state.pb_hands = [parse_hand(source, 'Synthetic staging hand')]
+else:
+    db = TrainingDB()
 
 # Existing modules keep their own widget/session state; DB mirrors their durable records.
 if 'pb_results' not in st.session_state: st.session_state.pb_results={}
@@ -49,8 +66,13 @@ if not st.session_state.get('pb_db_loaded'):
         st.session_state.pb_results[r['hand_key']]={'guess':r['guess'],'actual':r['actual'],'street':r['street'],'hand':r['hand_key'].split('|')[0]}
     st.session_state.pb_db_loaded=True
 
+if staging:
+    # HandLogger's compact layout reduces top padding below the fixed toolbar.
+    st.html('<style>div[data-testid="stMainBlockContainer"] { padding-top: 4rem !important; }</style>')
 st.title('♠ Montana Cash Game Trainer')
 st.caption('Version 1.8 · adaptive drills, Helena course, visual table, Pluribus and solver explorer')
+if staging:
+    st.info(f'MCT staging · {staging.mode} · candidate {staging.candidate_sha}')
 sections=['HandLogger','LeakExploitFinder 1.1','Helena Cash Lab','Pluribus Decision Lab','High Stakes Decision Lab','Montana Practice Table','MCT Poker Simulation Lab','Adaptive Drills','GTO+ Strategy Library','Mastery & Hand Histories','Cash Game Lessons','Pluribus Dashboard','Opponent Lab — coming next','Study Academy — coming later']
 with st.sidebar:
     st.header('Training rooms')
@@ -69,18 +91,26 @@ with st.sidebar:
                 st.error(str(exc))
     else:
         st.warning('Supabase not configured; Pluribus results are local only.')
-    st.caption('Other training data still uses temporary local SQLite. Keep backups for those modules.')
-    st.download_button('Download complete backup',db.backup(),file_name='montana_training_backup.json',mime='application/json')
-    uploaded=st.file_uploader('Restore complete backup',type=['json'],key='full_restore')
-    if uploaded and st.button('Restore shared database'):
+    st.caption('This backup covers only the local training database. Export HandLogger, mastery evidence and solver solutions separately. Supabase records need a separate operator backup.')
+    st.download_button('Download local training backup',db.backup(),file_name='montana_training_backup.json',mime='application/json')
+    uploaded=st.file_uploader('Load local training backup',type=['json'],key='full_restore')
+    if uploaded and st.button('Merge local training backup'):
         try:
-            count=db.restore(uploaded.getvalue());st.session_state[GTO_KEY]=db.references()
-            st.session_state.pb_db_loaded=False
-            st.success(f'Merged {count} records; reload to refresh predictions.')
-        except (ValueError,TypeError,KeyError,json.JSONDecodeError) as exc: st.error(str(exc))
+            count = db.restore(uploaded.getvalue())
+        except (ValueError, TypeError, KeyError) as exc:
+            st.error(str(exc))
+        except sqlite3.Error:
+            st.error('Local training restore failed. No records were imported.')
+        else:
+            st.session_state[GTO_KEY] = db.references()
+            st.session_state.pb_db_loaded = False
+            st.success(f'Added {count} local records. Matching records were kept.')
 
 if page=='HandLogger':
-    render_handlogger()
+    if staging and staging.store is not None:
+        render_handlogger(store=staging.store)
+    else:
+        render_handlogger()
 elif page=='Mastery & Hand Histories':
     render_mastery_dashboard()
 elif page=='MCT Poker Simulation Lab':
