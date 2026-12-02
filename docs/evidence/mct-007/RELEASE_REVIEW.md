@@ -53,9 +53,13 @@ The captures use synthetic fixtures. [Baseline measurements](before/measurements
 
 ## Open release gates
 
-- **Exact GitHub CI.** Draft PR #1 points to the reviewed SHA. GitHub exposes no pull-request validation run for that SHA as of this review. The repository and browser checks must pass for the exact PR head and publish the expected evidence.
-- **Orchestration CI verification.** The strict structural check rejects the required selector and navigation changes in the existing browser test file. A dedicated GitHub read identity is also unavailable. The owner must decide whether to authorize a narrowly scoped exception tied to the reviewed test change. Direct CI success alone would leave this workflow gate open.
+- **Exact GitHub CI.** Draft PR #1 points to the reviewed SHA. GitHub exposes no pull-request validation run for that SHA after both branch synchronization and a close/reopen of the same draft PR. The active, unchanged workflow accepts the default pull-request events, including reopening. The PR timeline confirmed the reopen at the same head. The available credential received HTTP 403 reading repository Actions permissions, so the absence of a run is confirmed while the cause remains unclassified. An Actions administrator must check repository and organization policy and event delivery. The existing workflow has no manual dispatch and runs 15 browser cases; the three supplemental browser cases passed separately at the same SHA. [GitHub Actions](https://github.com/DrBrianMetzger/montana-cash-trainer/actions/workflows/pr-validation.yml)
+- **Orchestration CI verification.** The strict structural check rejects the required selector and navigation changes in the existing browser test file. A dedicated GitHub read identity is also unavailable. The Product Owner authorized the necessary navigation and locator changes. Independent QA verified functional intent. An exact baseline, candidate, file and patch-bound check passed, with all other protected paths checked by the standard verifier. The default repository gate remains in force. Both decisions were recorded in the existing recovery audit. [Independent integrity review](TEST_INTEGRITY.md)
 - **Integration and hosted staging.** The recovered assignment requires hosted staging. Isolated local browser verification can inform Integration. Hosted staging evidence and its separate decision remain pending.
 - **Visual references and final approval.** The screenshots support functional review. Reference-image approval remains a separate decision. Exact-candidate release approval remains pending.
 
 The workflow was exported and validated after the blocked QA handoff. The encrypted checkpoint is staged in the private execution workspace. Durable transfer and a separate-session restore of this assignment remain unverified.
+
+## Operator review
+
+[Compact visual review](VISUAL_REVIEW.md) · [Exact checkpoint transfer](CHECKPOINT_TRANSFER.md) · [Isolated hosted staging procedure](STAGING.md)
