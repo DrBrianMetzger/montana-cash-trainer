@@ -1,7 +1,6 @@
 from contextlib import closing
 from copy import deepcopy
 import json
-import sqlite3
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -98,6 +97,22 @@ def test_stale_save_does_not_overwrite_confirmed_hand():
 
     with closing(handlogger.open_handlogger(store)) as reopened:
         assert [row['id'] for row in reopened.execute('SELECT id FROM hands')] == ['winner']
+
+
+def test_seat_move_is_published_in_one_snapshot():
+    store = FakeSnapshotStore()
+    with closing(handlogger.open_handlogger(store)) as connection:
+        player_id = handlogger.new_player(connection, 'Synthetic Player', 'Helena')
+        session_id = handlogger.start_session(connection, 'Helena')
+        handlogger.record_seat_change(connection, session_id, 1, 'assign', player_id)
+        version = store.state['version']
+        handlogger.record_seat_change(connection, session_id, 2, 'assign', player_id)
+        assert store.state['version'] == version + 1
+
+    with closing(handlogger.open_handlogger(store)) as reopened:
+        assert handlogger.lineup(reopened, session_id)[1] is None
+        assert handlogger.lineup(reopened, session_id)[2] == player_id
+        assert reopened.execute('SELECT COUNT(*) FROM seat_changes').fetchone()[0] == 3
 
 
 def test_snapshot_restore_failure_rolls_back_every_table():

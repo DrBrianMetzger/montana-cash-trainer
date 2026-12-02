@@ -2,12 +2,12 @@
 
 ## Current baseline — MCT-004
 
-MCT-004 started from `f759982` with 167 passing tests. The pinned runtime is unchanged. The candidate adds nine TrainingDB backup and restore cases and five HandLogger snapshot cases, including a Streamlit AppTest for draft recovery after an ambiguous remote save.
+MCT-004 started from `f759982` with 167 passing tests. The pinned runtime is unchanged. The candidate adds nine TrainingDB backup and restore cases and six HandLogger snapshot cases, including a Streamlit AppTest for draft recovery after an ambiguous remote save.
 
 | Suite | Selected | Passed | Failed | Skipped | Collection errors |
 |---|---:|---:|---:|---:|---:|
-| Full suite | 181 | 181 | 0 | 0 | 0 |
-| Regression selection | 177 | 177 | 0 | 0 | 0 |
+| Full suite | 182 | 182 | 0 | 0 | 0 |
+| Regression selection | 178 | 178 | 0 | 0 | 0 |
 | Offline AppTest selection | 4 | 4 | 0 | 0 | 0 |
 
 The candidate passed a suite using an isolated home, temporary databases and synthetic records. Independent QA ran eight additional probes with outbound networking blocked. The tests cover a local reopen and fake-remote recovery into a fresh working SQLite database. Live staging and redeployment are pending MCT-005. See [MCT-004 execution](MCT-004_AGENT_EXECUTION.md) and [exact-head PR checks](https://github.com/DrBrianMetzger/montana-cash-trainer/pull/1/checks).

@@ -20,11 +20,13 @@ The repair budget was at most three attempts per defect. Tests were run against 
 
 ## Independent QA evidence
 
-The candidate suite passed 181 tests. QA independently ran the candidate suite plus eight supplemental probes, for 189 passes with outgoing connections blocked. The probes recovered a saved hand after closing and recreating the renderer, verified its roster and seat IDs, betting order and board cards, rejected a stale writer, and confirmed that an ambiguous save could be retried without duplicating the hand. The renderer preserved the draft through write and read outages. Backup probes also verified v1 recovery, repeat import, invalid data rejection, and SQL failure rollback. The active HandLogger test used a fake remote store and fresh in-memory connections.
+QA independently ran the first candidate plus eight supplemental probes, for 189 passes with outgoing connections blocked. The probes recovered a saved hand after closing and recreating the renderer, verified its roster and seat IDs, betting order and board cards, rejected a stale writer, and confirmed that an ambiguous save could be retried without duplicating the hand. The renderer preserved the draft through write and read outages. Backup probes also verified v1 recovery, repeat import, invalid data rejection, and SQL failure rollback. The active HandLogger test used a fake remote store and fresh in-memory connections.
 
 ## Integration evidence
 
-Integration independently passed all 181 repository tests, checked syntax for 109 Python files, and imported 10 affected modules. Six separate smoke flows exercised HandLogger, Montana Practice Table, Helena Player Pool, High Stakes Decision Lab, Pluribus Trainer, and Adaptive Drills. The probes verified test records and writes with temporary storage and mocked remote responses. The network audit recorded zero socket operations.
+Integration independently passed all 181 first-candidate repository tests, checked syntax for 109 Python files, and imported 10 affected modules. Six separate smoke flows exercised HandLogger, Montana Practice Table, Helena Player Pool, High Stakes Decision Lab, Pluribus Trainer, and Adaptive Drills. The probes verified test records and writes with temporary storage and mocked remote responses. The network audit recorded zero socket operations.
+
+A final follow-up added a regression for publishing both halves of a player seat move in one snapshot update. The final repository suite contains 182 cases.
 
 ## Deployment evidence boundary
 
