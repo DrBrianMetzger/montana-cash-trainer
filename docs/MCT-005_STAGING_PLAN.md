@@ -1,65 +1,84 @@
-# MCT-005 staging implementation plan
+# MCT-005 staging implementation and provisioning
 
-## Readiness and authorization
+## Readiness
 
-MCT-004 prepares an isolated validation environment. A local SQLite restart and a fake snapshot-store round trip are distinct from a restart or redeployment against a live, isolated Supabase project. The production durability claim remains open until the relevant deployed checks pass.
+The repository supports a loopback Streamlit rehearsal with synthetic data and a dedicated entry point for an isolated hosted HandLogger snapshot. The hosted path needs authorized infrastructure. The local browser run, the simulated snapshot tests, and a live hosted restart or redeployment provide different evidence. Production promotion requires the hosted verification and explicit owner approval.
 
-| Owner | Required decision or action |
+| Owner | External action |
 |---|---|
-| Product owner | Approve a private staging app, a distinct Supabase project and budget, which data assets must be durable, acceptable recovery point and recovery time, and who may view synthetic records and initiate recovery. Approve or defer changes to the staging app's data contract after reviewing evidence by asset. |
-| Supabase administrator | Provision a dedicated staging project with a new project reference and credentials. Assign named administrator and application principals. Confirm schema migration, backup capabilities and restore destination. Approve reviewed staging migrations before application. |
-| Streamlit host administrator | Provision a separate private application and restricted source target. Confirm the Python runtime, storage lifecycle, restart and redeploy controls, authentication, secret delivery and the procedure for restoring the previous application revision. Verify the target is outside production deployment automation. |
-| Repository owner | Nominate staging reviewers and deployment operators. Approve the dedicated candidate target, record exact source SHA and CI evidence in the release log, and constrain staging automation to staging resources. Any change to repository settings is a separate authorized action. |
-| QA, Integration and Release | QA owns expected fixture outcomes and independent sign-off. Integration executes the deployed verification and records version and environment evidence. Release requests human approval only after verified staging and recovery evidence. |
+| Product owner | Approve the staging budget, private application and Supabase project. Name authorized viewers and restore operators. Decide the durability scope and acceptable recovery point and recovery time for user records. |
+| Supabase administrator | Create a new staging project with its own project reference and server key. Reserve a separate disposable target for recovery drills. Approve the schema and verify role grants and the recovery procedure. |
+| Streamlit host administrator | Create a separate private application from the exact candidate. Confirm the host can retain Git metadata, run the preparation command, provide process variables and secret storage, and restrict deployment and network access to staging. |
+| Repository owner | Approve the staging source target and name human release approvers. Keep the staging target outside production deployment automation. Repository setting changes require separate authorization. |
+| QA, Integration and Release | QA independently verifies the approved outcomes. Integration records the deployed SHA, environment and recovery evidence. Release records the outcome and approval request. |
 
-## Provisioning
+## Local rehearsal
 
-1. **Project.** Create a separate Supabase project and project reference for MCT staging. Give access only to designated operators and the staging application identity. Reserve a separate disposable database or project for recovery drills when the staging dataset must be retained. Record the non-secret project reference, app URL, owners and approval record in the release log.
-2. **Application.** Deploy a separate Streamlit app from the approved candidate revision with `app.py` as the entry point and the tracked Python and dependency pins. If the host deploys branches, use a dedicated staging source target that points at the approved SHA and record the commit actually served. Keep staging access limited to named reviewers and operators. Record whether local storage is ephemeral or attached to a dedicated staging volume.
-3. **Credentials.** Supply the staging REST URL and server key through the staging host's secret store. Existing Supabase features read `SUPABASE_URL` and `SUPABASE_KEY`. Set the HandLogger-specific environment values and secret below and verify them before data tests. Keep schema migration credentials separate from runtime credentials. Use the narrowest grants supported by the client contract. If an existing path requires the Supabase service role, scope it to this isolated project and treat the staging app's access controls as a required boundary.
-4. **Isolation.** Validate outbound project identity against an approved allowlist using non-secret project references before enabling writes. Reject mismatched app and project settings and verify an intentionally incorrect configuration fails before any write. Never put production credentials or records into staging, CI, backup fixtures, or reports. Use a separate namespace or project for destructive recovery cases. Confirm neither source pushes to the staging target nor operator actions can trigger production deployment.
+From a clean Git checkout at the full candidate SHA, with the version in `.python-version` and the pinned dependencies installed, run:
 
-### HandLogger staging settings
+```sh
+candidate_sha=$(git rev-parse HEAD)
+staging_storage=$(mktemp -d)
+python -m mct_staging --data-dir "$staging_storage" --port 8501 --candidate "$candidate_sha"
+```
 
-| Name | Location and value |
+Open `http://127.0.0.1:8501` and use `/_stcore/health` for the health probe on that server. Use an empty dedicated directory for each independent run and reuse the same directory to verify a local restart. Record the candidate SHA, fixture metadata and browser evidence. Use only synthetic fixtures and preserve a separate copy if the run is part of a recovery rehearsal.
+
+## Hosted provisioning
+
+1. **Authorize the resources.** Create a dedicated Supabase project and separately named private Streamlit application after the product owner approves the provider, access list and cost. The candidate requires a writable dedicated data directory and a clean Git checkout at the recorded full revision. The hosted entry point rejects changes to tracked files. Make the provisioned project reference and recorded candidate available to the authorized operators. Supply only the non-secret production project reference for the deny check. Keep all production credentials and records outside the staging environment.
+2. **Apply the reviewed staging migration.** Use the Supabase administrator or a dedicated migration principal for `staging/migrations/001_handlogger_snapshot.sql`, only against the approved staging project. Use the migration guard described below. Verify the table, positive version check, row-level security, denied anonymous and authenticated writes, and the dedicated HandLogger server key's read, insert and version-qualified update behavior. Record the migration revision and project identity without values for any credential.
+3. **Prepare the application data directory.** Use a newly allocated absolute directory outside production storage and the application checkout. Before adding any checkout-local `.streamlit/secrets.toml`, initialize the synthetic local working data and marker with `python -m mct_staging --prepare-only --data-dir /absolute/dedicated/staging-directory --candidate "$candidate_sha"`. Run the command for the current checkout and provision a newly prepared directory for fresh-deploy verification. Never reuse a production state directory.
+4. **Configure the private app.** Use the pinned Python version and dependencies, the clean candidate checkout as the working directory and `staging_app.py` as the Streamlit entry point. Apply the process variables and secret below. Use `python -m streamlit run staging_app.py --server.headless=true --browser.gatherUsageStats=false` behind the private host routing. The app reports the approved environment and full SHA. Missing or mismatched settings block room initialization even if Streamlit's process health endpoint responds. Confirm that the host can enforce an egress policy for the approved staging Supabase project and that the app identity cannot reach production.
+5. **Record startup and deploy evidence.** Record app URL, exact SHA, project reference, fixture revision, reviewed migration, named approvers and CI run. Validate the health endpoint and visible environment identity, open HandLogger, and verify the existing external-service rooms remain unconfigured. Run the deployment acceptance gates before release review.
+
+### Process environment and server secret
+
+| Name | Required value in the hosted staging app |
 |---|---|
-| `MCT_HANDLOGGER_STORAGE` | Process environment. Set to `staging-snapshot` in the dedicated staging app. The default is `local`. |
-| `MCT_DEPLOYMENT_ENV` | Process environment. Set to `staging`. |
-| `MCT_HANDLOGGER_STAGING_PROJECT_REF` | Process environment. Set to the approved staging project reference. The adapter constructs the REST target from this reference. |
-| `MCT_HANDLOGGER_PRODUCTION_PROJECT_REF` | Process environment. The production operator supplies only the non-secret production project reference for the deny check. Both references must be distinct 20-character lowercase alphanumeric values. |
-| `MCT_HANDLOGGER_STAGING_KEY` | Streamlit server-side secret. Supply a dedicated staging-project key whose principal can read, insert and perform version-qualified updates on `mct_handlogger_state`. |
+| `MCT_DEPLOYMENT_ENV` | `staging` |
+| `MCT_STAGING_MODE` | `supabase` |
+| `MCT_STAGING_DATA_DIR` | Absolute dedicated path prepared for this candidate. |
+| `MCT_STAGING_CANDIDATE_SHA` | Full SHA matching the Git checkout. |
+| `MCT_HANDLOGGER_STORAGE` | `staging-snapshot` |
+| `MCT_HANDLOGGER_STAGING_PROJECT_REF` | Approved staging project reference. The adapter derives the server hostname from this value. |
+| `MCT_HANDLOGGER_PRODUCTION_PROJECT_REF` | Non-secret production project reference used to reject the production target. It must differ from the staging reference. Both must be 20 lowercase alphanumeric characters. |
+| `MCT_HANDLOGGER_STAGING_KEY` | Streamlit server-side secret issued for the staging project. Keep it in the host secret store and verify its effective HandLogger permissions. |
 
-Confirm that the Streamlit host can provide the requested process environment as well as server-side secrets. If it cannot, choose a staging host that supports both before enabling snapshot mode. Keep the HandLogger key separate from the key consumed by the existing Supabase features. The adapter validates project-reference shape and separation before reading its key. The operator also verifies that the staging hostname is correct and the credentials were issued by the intended project. For the existing Supabase features, validate `SUPABASE_URL` against the same approved staging reference before supplying their key. The runtime HandLogger uses one snapshot row named `primary`. Treat it as one shared staging dataset and use separate projects for independently isolated datasets. First startup can initialize a missing row from bundled seed data. It does not read or publish a persistent local HandLogger database.
+Leave `SUPABASE_URL` and `SUPABASE_KEY` unset in both process environment and app secrets. The hosted candidate validates the dedicated HandLogger configuration. Helena, High Stakes, and Pluribus external persistence are outside this isolated hosted schema. An operator may authorize a separate future rehearsal with reviewed schemas if these stores are in the product owner's durability scope. The HandLogger adapter holds its shared staging state in one snapshot row named `primary`. Use separate staging projects for independently isolated datasets. A fresh remote working connection never uploads an existing persistent local database.
 
-## Schema and synthetic data
+### Migration, schema, and fixtures
 
-Derive reviewed, ordered staging migrations from the current application contracts. The tracked HandLogger snapshot SQL is a source reference for the snapshot table, version constraints and access policy. The High Stakes observations schema precedes promoted hands because of their foreign key. Deduplicate the two observation setup scripts. Review promoted-hand grants and row-level security explicitly. The repository does not ship a complete baseline for predictions, Helena profiles, or Helena observations. Obtain and review their column, key and policy contracts with the database owner without copying production data or using production credentials.
+From the candidate checkout, explicitly validate the actual Supabase target with the operator. Use the approved PostgreSQL client, trusted root certificate for hostname verification, and staging database password via a protected `PGPASSFILE` or a prompt. Set the four process variables `MCT_DEPLOYMENT_ENV=staging`, `MCT_STAGING_MODE=supabase`, and the staging and protected project references from the table. Run:
 
-Apply reviewed migrations to the isolated empty project with a migration-specific principal. Record the migration versions and verify table ownership, columns, constraints, grants, and row-level security. Check that anonymous and unauthorized clients cannot write and that the staging application principal can perform only the required runtime operations. For HandLogger, verify that the deployed store can create a snapshot and update it only at the expected version. Verify the upstream uniqueness contract for prediction identities with a controlled retry and concurrent save. Treat a successful fresh install and a synthetic prior-version upgrade as separate gates. Enforce environment identity before applying migration scripts.
+```sh
+python -m mct_staging --apply-handlogger-schema
+```
 
-Seed deterministically with fictional records. Include a HandLogger session with stable player and hand identities, assigned seats, betting actions and board cards, a Pluribus prediction and training decision, Helena player and observation, High Stakes observation and promotion, and synthetic solver and screenshot inputs wherever the candidate supports persistent storage. Use synthetic older-format data for migrations and restore drills. Record fixture revision, per-store counts and a digest or equivalent identity manifest. Keep bundled datasets on their tracked versions. Exclude private records and credentials from the fixtures and retain recovery evidence separately from backup payloads.
+The command derives `db.<staging-ref>.supabase.co:5432` and connects as staging `postgres` with TLS hostname verification. Remove `PGSERVICE`, `PGSERVICEFILE`, `PGHOSTADDR`, `PGPASSWORD` and `PGOPTIONS` before invoking it. Ensure the migration host has approved network reachability to the direct database endpoint. If it cannot use that endpoint, stop and have the owner approve a compatible network arrangement. The SQL runs in a transaction, restricts the table to the single `primary` row, enables row-level security, and grants `SELECT`, `INSERT` and `UPDATE` to the staging project's `service_role`. It stops if the target table exists. Inspect an existing table before planning a migration. Apply only reviewed staging schema files with the guarded launcher. Existing production-oriented setup scripts are source references. Keep migration credentials separate from app credentials. Test denied operations with unauthorized roles and verify that the staging app key performs only the required runtime operations. If the provider requires a broad service role for the current adapter, scope it to the dedicated project, keep app access private, and record the grant limitation.
+
+Initialize a synthetic fixture with stable, fictional player and hand identities, assigned seats, betting actions and board cards. Record fixture revision, per-store counts and a checksum or equivalent identity manifest. Use synthetic older-format records to test compatibility. Keep bundled datasets at tracked versions. The hosted schema gate covers the HandLogger snapshot. Additional remote prediction, Helena, High Stakes and other store coverage requires verified contracts and further authorized staging work.
 
 ## Deployment acceptance
 
 | Gate | Required evidence |
 |---|---|
-| Exact candidate | Record the SHA served by the staging app, green exact-head CI, Python and dependency versions, applied migrations, and fixture revision. Check the URL resolves to staging and the runtime targets the approved staging project. |
-| Restart and redeploy | Save then close the session. Reopen after process restart and separately after redeploy to a new instance with empty local storage. Check persisted IDs, player and seat assignments, betting actions, board cards and other approved user assets. Test both same-SHA restart and a reviewed successor candidate when compatibility is in scope. |
-| Integrity | Verify repeated saves and concurrent writes according to the approved per-store duplicate and conflict contract. Confirm a rejected stale write leaves the winning record intact. |
-| Connectivity failure | Use staging-only fault simulation. Confirm a configured remote failure is visible, a remote save is never falsely confirmed, and retry after recovery preserves record identity. Check local-only boundaries separately. |
-| Compatibility | Exercise startup and user journeys for Practice Table, Helena, High Stakes, Pluribus, Adaptive Drills, and HandLogger. Note separately which assets are session-only, locally retained, or remote. |
-| Recovery and access | Rehearse recovery on an empty disposable target, verify backup scope and record identities, and confirm access checks and rollback. |
+| Isolation and candidate | Prove the private app serves the exact approved SHA and can authenticate only to the approved project. Check that a missing config and production-reference match fail before a staging key is used or a record is written. Record pinned dependency, CI, migration and fixture versions. |
+| Local vs hosted recovery | Reopen a local run on the same directory to verify same-file restart. Separately verify the fake snapshot-store recovery. For hosted evidence, save a synthetic hand, independently restart the process and redeploy to a fresh instance with empty working storage, and compare the durable ID, player, seats, actions and board. |
+| Integrity and availability | Exercise repeated saves and stale concurrent writes. Verify the winner remains intact and unauthorized writes fail. Simulate staging connectivity failure and verify the app reports unconfirmed remote saves and retains the active draft for retry. |
+| Browser acceptance | Run desktop and mobile smoke and interaction checks and bind screenshots and diagnostics to the candidate and viewport. Store approved reference images only after independent visual review and explicit owner approval. |
+| Recovery | Restore into an empty separately authorized target and repeat the key application paths. Check stable identities, duplicate behavior, restoration of expected fields, access boundaries and rollback. |
 
-Mark a gate blocked when the host or database feature needed for the test is unavailable. Approving restart evidence for one store does not establish redeployment durability or recovery for other stores.
+Mark a gate blocked when the provider feature, project, schema or evidence is unavailable. Passing offline tests permits review of the repository candidate while the external gates remain open.
 
 ## Recovery and rollback
 
-1. When a migration, restore or release check fails, stop writes to the affected staging app and capture the deployed SHA, migration version, fixture revision, error, timestamp and record counts. Keep payloads and secrets out of issue and CI logs.
-2. Preserve the affected staging store and export an identified, versioned backup before attempting recovery. Record its format, per-store coverage, source version, counts and checksum. Back up remote-only assets separately until a single format is verified for those stores. A local export or a platform database backup must state which stores it covers.
-3. Restore into a new disposable destination. Validate the backup before writing, check identity and referential integrity after restore, and repeat the import where the store supports idempotent merge. Deliberately test a rejected or interrupted restore and verify the destination is unchanged or can resume according to the approved contract. Compare recovered records, counts and hashes against the fixture manifest, then rerun the key application paths.
-4. Redeploy the last known-good SHA against a compatible schema. If the prior binary cannot safely read the current schema, keep writes paused and use a separately recovered database with its compatible schema. Avoid in-place schema rollback or irreversible operations on the original target. Switch configuration only after the approved recovery target passes verification.
-5. Record elapsed recovery time, any missing writes or assets, verification evidence and the owner outcome. Release recommendation requires acceptable recovery evidence for every asset within the approved durability contract, plus explicit human sign-off.
+1. Pause affected staging writers. Record the app SHA, fixture revision, migration version, failing check, time and counts. Preserve the original staging store and its recovery evidence.
+2. Capture the named scoped backups from the [recovery procedure](BACKUP_RECOVERY.md). Verify format, scope, checksums and per-store counts. Capture remote-only records separately if they are within the authorized exercise. Store secret material outside backup manifests and avoid private data in CI artifacts.
+3. Restore into a separate empty target with a compatible schema and application revision. Verify IDs, relationships, counts and payloads. Repeat the import if the format supports idempotent merge. Deliberately exercise a rejected or interrupted restore on the disposable target and verify atomicity or the approved recovery policy.
+4. Restore the last known-good candidate and its compatible schema. If the previous application cannot read the current schema, keep writers paused and use a separately recovered destination. Change the app's configuration only after the recovered environment passes the identity and behavior checks. Preserve the original data and avoid in-place destructive rollback.
+5. Compare elapsed recovery time and lost-write evidence against the owner's targets. Record who approved the recovery, when writers resumed, and whether the rollout is ready for human release review.
 
 ## Exit criteria
 
-MCT-005 is ready for release review when a private, isolated staging app and database are provisioned, candidate and schema versions are traceable, deployed checks and recovery/rollback have passed, and product and operational owners have accepted documented residual risks. MCT-004 supplies local and simulated evidence. Actual staging redeploy durability and live database policy behavior require the isolated environment above.
+External staging is ready when the private Streamlit app and Supabase project are provisioned, the candidate and approved schema are traceable, the deployed restart, fresh-redeploy and recovery checks pass, and owners accept the remaining risks. An offline green result cannot establish hosted persistence or effective provider grants.

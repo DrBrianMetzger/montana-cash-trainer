@@ -1,10 +1,12 @@
 from helena_bot import HelenaLimpCaller
 """Montana Cash Game Trainer 1.1 — unified application."""
 import json
+import os
 import sqlite3
 from pathlib import Path
 import streamlit as st
 from training_db import TrainingDB, uid, now
+from mct_staging import FIXTURES, active_config
 from leak_exploit_finder import render_leak_exploit_finder
 from handlogger import render_handlogger
 from personas import DEFAULTS, default_profile, validate_profile, POSITIONS, RANGE_TYPES
@@ -18,7 +20,7 @@ from helena_cash_lab import render_helena_cash_lab
 from adaptive_drills import render_adaptive_drills
 from mastery_dashboard import render_mastery_dashboard
 from solver_explorer import render_solver_explorer
-from pluribus_trainer import render_pluribus_trainer
+from pluribus_trainer import parse_hand, render_pluribus_trainer
 from pluribus_dashboard import render_pluribus_dashboard
 from gto_library import render_gto_library, KEY as GTO_KEY
 
@@ -35,7 +37,22 @@ def render_high_stakes_room(db):
 
 
 st.set_page_config(page_title='Montana Cash Game Trainer',page_icon='♠',layout='wide')
-db=TrainingDB()
+staging = active_config()
+if staging is None and (
+    os.environ.get('MCT_DEPLOYMENT_ENV') == 'staging'
+    or 'MCT_STAGING_MODE' in os.environ
+    or os.environ.get('MCT_HANDLOGGER_STORAGE') == 'staging-snapshot'
+):
+    st.error('Start staging through staging_app.py so its environment can be validated.')
+    st.stop()
+if staging:
+    st.info(f'MCT staging · {staging.mode} · candidate {staging.candidate_sha}')
+    db = TrainingDB(staging.data_dir / 'trainer.sqlite3', cloud_enabled=False)
+    if 'pb_hands' not in st.session_state:
+        source = (FIXTURES / 'pluribus.phh').read_text(encoding='utf-8')
+        st.session_state.pb_hands = [parse_hand(source, 'Synthetic staging hand')]
+else:
+    db = TrainingDB()
 
 # Existing modules keep their own widget/session state; DB mirrors their durable records.
 if 'pb_results' not in st.session_state: st.session_state.pb_results={}
@@ -86,7 +103,10 @@ with st.sidebar:
             st.success(f'Added {count} local records. Matching records were kept.')
 
 if page=='HandLogger':
-    render_handlogger()
+    if staging and staging.store is not None:
+        render_handlogger(store=staging.store)
+    else:
+        render_handlogger()
 elif page=='Mastery & Hand Histories':
     render_mastery_dashboard()
 elif page=='MCT Poker Simulation Lab':

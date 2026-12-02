@@ -69,3 +69,48 @@ jobs:
           name: mct-test-results
           path: reports/
           if-no-files-found: warn
+
+  browser:
+    name: Isolated browser acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+      MCT_BROWSER_ARTIFACT_DIR: reports/browser
+      MCT_BROWSER_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            constraints-dev.txt
+            requirements-browser.txt
+      - name: Verify candidate and initialize isolated browser home
+        run: |
+          test ! -e .streamlit/secrets.toml
+          test "$(git rev-parse HEAD)" = "$MCT_BROWSER_CANDIDATE_SHA"
+          echo "Verified PR head $MCT_BROWSER_CANDIDATE_SHA"
+          mkdir -p "$RUNNER_TEMP/mct-browser-home" "$MCT_BROWSER_ARTIFACT_DIR"
+          echo "HOME=$RUNNER_TEMP/mct-browser-home" >> "$GITHUB_ENV"
+      - name: Install browser dependencies
+        run: |
+          python -m pip install -r requirements-browser.txt
+          python -m pip check
+          python -m playwright install --with-deps chromium
+      - name: Run browser acceptance at desktop and mobile sizes
+        run: python -m pytest -q tests/browser_acceptance.py --junitxml=reports/browser/junit.xml
+      - name: Upload browser evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mct-browser-evidence
+          path: reports/browser/
+          if-no-files-found: warn

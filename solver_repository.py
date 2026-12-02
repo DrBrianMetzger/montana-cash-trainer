@@ -1,8 +1,10 @@
 """SQLite solver repository independent of existing MCT training database."""
 import json,sqlite3
 from solver_import import validate
+from mct_staging import database_path
 class SolverRepository:
-    def __init__(self,path='mct_solvers.sqlite3'):
+    def __init__(self,path=None):
+        path = path if path is not None else database_path('mct_solvers.sqlite3', 'mct_solvers.sqlite3')
         self.conn=sqlite3.connect(path,check_same_thread=False)
         self.conn.execute('CREATE TABLE IF NOT EXISTS solutions (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
         self.conn.commit()

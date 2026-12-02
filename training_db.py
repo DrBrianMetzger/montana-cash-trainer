@@ -12,11 +12,13 @@ def now(): return datetime.now(timezone.utc).isoformat()
 def uid(): return uuid.uuid4().hex
 
 class TrainingDB:
-    def __init__(self, path=None):
+    def __init__(self, path=None, *, cloud_enabled=True):
         self.path=str(path or Path(__file__).with_name('trainer.sqlite3'))
         self.initialize()
         self.cloud = None
         self.cloud_error = None
+        if not cloud_enabled:
+            return
         try:
             import streamlit as st
             url, key = st.secrets.get('SUPABASE_URL'), st.secrets.get('SUPABASE_KEY')

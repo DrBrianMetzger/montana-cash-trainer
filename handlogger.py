@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import streamlit as st
 from handlogger_engine import actor_order, status, append_action
+from mct_staging import database_path
 from mct_handlogger_supabase import (
     SyncConflictError, SyncError, SyncedConnection, configured_staging_store,
 )
@@ -20,8 +21,8 @@ ALIAS = {'UTG+1':'UTG1','UTG+2':'UTG2','BU':'BTN','BUTTON':'BTN','CUT OFF':'CO',
 CARD = r'(?:[2-9TJQKA][cdhsCDHS])'
 
 
-def connect(path=DB_PATH):
-    path = Path(path); path.parent.mkdir(parents=True,exist_ok=True)
+def connect(path=None):
+    path = Path(path if path is not None else database_path("handlogger.sqlite3", DB_PATH)); path.parent.mkdir(parents=True,exist_ok=True)
     c=sqlite3.connect(str(path)); c.row_factory=sqlite3.Row
     c.execute('PRAGMA foreign_keys=ON')
     c.executescript('''CREATE TABLE IF NOT EXISTS players(id TEXT PRIMARY KEY,name TEXT NOT NULL,hero INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
@@ -763,7 +764,8 @@ def _render_handlogger(c, mode):
     # narrow phones and avoids the huge/overflowing st.columns seat buttons.
     visible=list(range(1,10 if nine else 9))
     if st.session_state.pop(f'hl42_reset_pick_{sid}',False):
-        st.session_state.pop(f'hl33_pick_{sid}',None)
+        # Write an explicit null before rendering so Streamlit clears the browser's pill value too.
+        st.session_state[f'hl33_pick_{sid}']=None
         st.session_state.pop(f'hl33_last_pick_{sid}',None)
     if setup:st.caption('Assign seat · tap S1–S9 directly below the player selector')
     seat_choice=(st.pills('Seat',

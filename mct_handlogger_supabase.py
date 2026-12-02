@@ -9,7 +9,7 @@ import json
 import re
 from http.client import HTTPException
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, urlopen
 from urllib.error import HTTPError
 
 TABLES = ('players','player_rooms','sessions','seats','hands','hand_decisions','seat_changes')
@@ -22,7 +22,7 @@ class SyncConflictError(SyncError):
     pass
 
 
-def configured_staging_store(environ, read_key):
+def configured_staging_store(environ, read_key, *, scoped_transport=False):
     """Build the opt-in adapter without touching non-staging credentials."""
     mode = environ.get('MCT_HANDLOGGER_STORAGE', 'local')
     if mode == 'local':
@@ -40,11 +40,17 @@ def configured_staging_store(environ, read_key):
         key = None
     if not isinstance(key, str) or not key.strip():
         raise SyncError('Configure the dedicated HandLogger staging key.')
-    return SnapshotStore(f'https://{staging_ref}.supabase.co', key)
+    return SnapshotStore(f'https://{staging_ref}.supabase.co', key, scoped_transport=scoped_transport)
+
+
+class RefuseRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 class SnapshotStore:
-    def __init__(self, url, key):
+    def __init__(self, url, key, *, scoped_transport=False):
+        self._opener = build_opener(ProxyHandler({}), RefuseRedirects()) if scoped_transport else None
         self.url = url.rstrip('/') + '/rest/v1/mct_handlogger_state'
         self.key = key
 
@@ -55,7 +61,8 @@ class SnapshotStore:
         if prefer: headers['Prefer'] = prefer
         body = json.dumps(payload).encode() if payload is not None else None
         try:
-            with urlopen(Request(url, data=body, headers=headers, method=method), timeout=15) as res:
+            open_request = self._opener.open if self._opener else urlopen
+            with open_request(Request(url, data=body, headers=headers, method=method), timeout=15) as res:
                 content = res.read()
                 rows = json.loads(content)
         except HTTPError as exc:

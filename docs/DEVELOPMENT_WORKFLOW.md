@@ -34,3 +34,7 @@ GitHub issues, PRs and check reports can carry this state during the supervised 
 ## Manual repository configuration
 
 Confirm the live deployment target, review workflow permissions, and assign approvers. Configure branch protection for `main` with pull requests, independent approval, stale-approval dismissal, and no direct pushes or force pushes. Move or retire existing push-capable jobs before enforcement. Require the PR validation check once the baseline is green and repeatable on GitHub. Configure a separate staging app and Supabase project and document production rollback before enabling release automation.
+
+## Browser acceptance
+
+Run the separate Playwright suite using [Browser QA](BROWSER_QA.md). The suite uses synthetic data and an isolated Streamlit process. The pull-request browser job verifies the exact candidate and publishes **mct-browser-evidence** with screenshots, diagnostics, structured observations and JUnit results. See [Design standards](DESIGN_STANDARDS.md) for the visual acceptance and reference approval criteria.

@@ -1,0 +1,14 @@
+{
+  "player_id": "mct-staging-zebra-player",
+  "player_name": "Synthetic Stage Player",
+  "session_id": "mct-staging-zebra-session",
+  "hand_id": "mct-staging-zebra-hand",
+  "room": "Zebra",
+  "seat": 1,
+  "notes": "Synthetic staging fixture. The player raised to 12 before a flop check.",
+  "events": [
+    {"type": "action", "street": "preflop", "player_id": "mct-staging-zebra-player", "player": "Synthetic Stage Player", "action": "raise", "amount": 12, "seat": 1},
+    {"type": "board", "street": "flop", "cards": ["As", "Kd", "2h"]},
+    {"type": "action", "street": "flop", "player_id": "mct-staging-zebra-player", "player": "Synthetic Stage Player", "action": "check", "seat": 1}
+  ]
+}

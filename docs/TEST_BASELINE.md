@@ -1,6 +1,20 @@
 # MCT test baseline
 
-## Current baseline — MCT-004
+## Current baseline — MCT-005
+
+The exact starting commit `996996d` passed all 182 repository tests. The candidate adds 14 staging tests for deterministic initialization, clean restart, startup identity, blocked shared credentials, redirect and network boundaries, and migration command validation. The existing four AppTests remain in the default suite.
+
+| Suite | Selected | Passed | Failed | Skipped | Collection errors |
+|---|---:|---:|---:|---:|---:|
+| Default repository suite | 196 | 196 | 0 | 0 | 0 |
+| Regression selection | 192 | 192 | 0 | 0 | 0 |
+| Offline AppTest selection | 4 | 4 | 0 | 0 | 0 |
+
+The separate Playwright suite and screenshots are published by exact-head [draft PR checks](https://github.com/DrBrianMetzger/montana-cash-trainer/pull/1/checks). See [Development workflow](DEVELOPMENT_WORKFLOW.md) for the browser command and [Design standards](DESIGN_STANDARDS.md) for the criteria. Independent screenshot interpretation and product approval are separate from the functional browser result.
+
+The HandLogger fake snapshot, stable IDs, duplicate prevention, stale-write checks and transactional backup restore remain covered by the MCT-004 regression suite. The MCT-005 browser flow reopens a saved hand after restarting the local Streamlit process with the same temporary directory. Hosted restart, redeployment and remote recovery require the isolated environment specified in [MCT-005 provisioning](MCT-005_STAGING_PLAN.md).
+
+## Historical baseline — MCT-004
 
 MCT-004 started from `f759982` with 167 passing tests. The pinned runtime is unchanged. The candidate adds nine TrainingDB backup and restore cases and six HandLogger snapshot cases, including a Streamlit AppTest for draft recovery after an ambiguous remote save.
 
