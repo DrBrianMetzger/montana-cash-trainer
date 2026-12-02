@@ -52,6 +52,15 @@ def test_local_staging_only_uses_marked_sqlite_and_reads_no_secrets(configuratio
         ).fetchone()
         assert row == ('mct-staging-zebra-player',)
         assert db.execute('SELECT COUNT(*) FROM hands').fetchone() == (1,)
+        assert db.execute(
+            'SELECT p.id,p.name FROM players p JOIN player_rooms pr ON p.id=pr.player_id '
+            "WHERE pr.room='Helena' AND p.id GLOB 'mct-staging-*' ORDER BY p.id"
+        ).fetchall() == [
+            ('mct-staging-helena-ada', 'Ada QA'),
+            ('mct-staging-helena-bo', 'Bo QA'),
+            ('mct-staging-helena-cy', 'Cy QA'),
+        ]
+        assert db.execute("SELECT COUNT(*) FROM sessions WHERE room='Helena'").fetchone() == (0,)
 
     assert staging.prepare_directory(str(config.data_dir), SHA) == config.data_dir
     with closing(sqlite3.connect(config.data_dir / 'handlogger.sqlite3')) as db:

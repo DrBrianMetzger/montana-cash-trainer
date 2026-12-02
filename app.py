@@ -46,7 +46,6 @@ if staging is None and (
     st.error('Start staging through staging_app.py so its environment can be validated.')
     st.stop()
 if staging:
-    st.info(f'MCT staging · {staging.mode} · candidate {staging.candidate_sha}')
     db = TrainingDB(staging.data_dir / 'trainer.sqlite3', cloud_enabled=False)
     if 'pb_hands' not in st.session_state:
         source = (FIXTURES / 'pluribus.phh').read_text(encoding='utf-8')
@@ -67,8 +66,13 @@ if not st.session_state.get('pb_db_loaded'):
         st.session_state.pb_results[r['hand_key']]={'guess':r['guess'],'actual':r['actual'],'street':r['street'],'hand':r['hand_key'].split('|')[0]}
     st.session_state.pb_db_loaded=True
 
+if staging:
+    # HandLogger's compact layout reduces top padding below the fixed toolbar.
+    st.html('<style>div[data-testid="stMainBlockContainer"] { padding-top: 4rem !important; }</style>')
 st.title('♠ Montana Cash Game Trainer')
 st.caption('Version 1.8 · adaptive drills, Helena course, visual table, Pluribus and solver explorer')
+if staging:
+    st.info(f'MCT staging · {staging.mode} · candidate {staging.candidate_sha}')
 sections=['HandLogger','LeakExploitFinder 1.1','Helena Cash Lab','Pluribus Decision Lab','High Stakes Decision Lab','Montana Practice Table','MCT Poker Simulation Lab','Adaptive Drills','GTO+ Strategy Library','Mastery & Hand Histories','Cash Game Lessons','Pluribus Dashboard','Opponent Lab — coming next','Study Academy — coming later']
 with st.sidebar:
     st.header('Training rooms')

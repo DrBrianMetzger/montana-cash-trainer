@@ -317,8 +317,19 @@ def test_navigation(request, evidence, viewport, test_page):
     try:
         assert_startup(page, report.candidate)
         expect(page.get_by_text('HandLogger storage is local SQLite.', exact=False)).to_be_visible()
-        report.record('B-01', 'The isolated staging banner matched the candidate SHA and HandLogger startup rendered.',
-                      page.get_by_text(f'MCT staging · local · candidate {report.candidate}', exact=True))
+        banner = page.get_by_text(f'MCT staging · local · candidate {report.candidate}', exact=True)
+        title = page.get_by_role('heading', name='♠ Montana Cash Game Trainer')
+        for identity in (title, banner):
+            assert identity.evaluate("""node => {
+                const box = node.getBoundingClientRect();
+                const headerBottom = document.querySelector('[data-testid="stHeader"]')
+                    ?.getBoundingClientRect().bottom ?? 0;
+                const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+                return box.x >= -1 && box.top >= headerBottom - 1 && box.right <= innerWidth + 1
+                    && box.bottom <= innerHeight + 1 && node.contains(center);
+            }"""), 'Staging title or candidate banner is clipped or covered by the toolbar'
+        report.record('B-01', 'The unobscured staging banner matched the candidate SHA and HandLogger startup rendered.',
+                      banner)
         select_room(page, 'Adaptive Drills')
         heading = page.get_by_role('heading', name=re.compile('Adaptive Drills'))
         expect(heading).to_be_visible()
@@ -344,18 +355,6 @@ def choose_player(page, name):
     expect(player).to_have_value(name)
     stable(page)
     return player
-
-
-def create_player(page, name):
-    details = page.locator('[data-testid="stExpander"]').filter(
-        has=page.get_by_text('Add new player', exact=True)
-    )
-    new_player = details.get_by_role('textbox', name='Player name or nickname')
-    if not new_player.is_visible():
-        details.get_by_text('Add new player', exact=True).click()
-    new_player.fill(name)
-    details.get_by_role('button', name='Add player').click()
-    choose_player(page, name)
 
 
 def set_seat(page, seat, player):
@@ -400,8 +399,6 @@ def test_handlogger(request, evidence, viewport, test_page, server):
     report = report_for(request, evidence, viewport, test_page, ('B-03', 'B-04', 'B-05', 'B-06', 'B-07'))
     try:
         assert_startup(page, report.candidate)
-        for player in ('Ada QA', 'Bo QA', 'Cy QA'):
-            create_player(page, player)
         player = choose_player(page, 'Ada QA')
         report.record('B-03', 'Search selected Ada QA and preserved the input across the rerun.', player)
         set_seat(page, 1, 'Ada QA')
@@ -494,10 +491,15 @@ def test_pluribus(request, evidence, viewport, test_page, server):
         page.get_by_text('Fold', exact=True).click()
         page.get_by_role('button', name='Finish hand & show score').click()
         expect(score).to_be_visible()
+        stable(page)
         agreement = page.locator('[data-testid="stMetric"]').filter(
             has=page.get_by_text('Agreement', exact=True)
         )
-        expect(agreement.get_by_text('100.0%', exact=True)).to_be_visible()
+        expect(agreement).to_have_count(1)
+        value = agreement.get_by_test_id('stMetricValue')
+        expect(value).to_have_count(1)
+        expect(value).to_have_text('100.0%')
+        expect(value).to_be_visible()
         db = (server.data_dir / 'trainer.sqlite3').as_uri()
         with closing(sqlite3.connect(db + '?mode=ro', uri=True)) as connection:
             assert connection.execute(

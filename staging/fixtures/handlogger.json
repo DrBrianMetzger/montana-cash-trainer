@@ -1,4 +1,9 @@
 {
+  "selection_players": [
+    {"id": "mct-staging-helena-ada", "name": "Ada QA", "room": "Helena"},
+    {"id": "mct-staging-helena-bo", "name": "Bo QA", "room": "Helena"},
+    {"id": "mct-staging-helena-cy", "name": "Cy QA", "room": "Helena"}
+  ],
   "player_id": "mct-staging-zebra-player",
   "player_name": "Synthetic Stage Player",
   "session_id": "mct-staging-zebra-session",

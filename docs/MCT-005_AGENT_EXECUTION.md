@@ -31,3 +31,11 @@ During harness implementation, Engineering also corrected selectors and synchron
 Integration passed all 196 repository tests and compiled 113 Python sources with the environment scrubbed and the network blocked. QA passed the same 196 tests plus eight independent recovery probes, including fake snapshot reopening, stable IDs, duplicate and stale-write rejection, and backup rollback. QA performed actual screenshot interpretation at each proposed viewport and recorded rendering and access findings in [Visual QA](MCT-005_VISUAL_QA.md). The screenshot criteria do not approve reference images automatically.
 
 See [exact-head draft PR checks](https://github.com/DrBrianMetzger/montana-cash-trainer/pull/1/checks) for the final browser and repository results and downloads.
+
+**QA-005-02 · obscured staging identity.** Visual QA found the initial candidate's stage banner behind the fixed Streamlit toolbar at y≈25 CSS px, while the toolbar extended to y=60. The desktop text was fully obscured and the mobile versions were clipped. A DOM visibility predicate alone had passed. QA handed Engineering the geometry and screenshots for a staging-only banner placement and rendered-bounds check.
+
+The early browser harness also exposed an intermittent player-creation-to-picker race. Player creation is outside B-03. The final harness selects the same three fictional players from deterministic staging fixture records, with no preassigned seats or hands in the workflow's room.
+
+**QA-005-03 · Pluribus scorecard rerun race.** Exact-head [CI run 46802018235](https://github.com/DrBrianMetzger/montana-cash-trainer/actions/runs/46802018235) passed the repository suite and eight browser cases. In the 390 × 844 Pluribus flow, the rerun transiently exposed two matching Agreement values and Playwright's strict locator failed. The score assertion remains exact. The repair waits for the settled run and a unique Agreement metric before checking its rendered percentage and the two saved identities.
+
+For QA-005-02, attempt one moved the banner below the title. Independent screenshots confirmed the banner was readable but the fixed toolbar then clipped the new first heading. Attempt two added top clearance only in staging and made B-01 check both the title and banner against the toolbar's bounds and hit testing. The focused startup suite passed at all three viewports.

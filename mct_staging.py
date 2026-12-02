@@ -188,6 +188,15 @@ def _initialize_fixtures(path):
     fixture = json.loads((FIXTURES / 'handlogger.json').read_text(encoding='utf-8'))
     with closing(handlogger.connect(path / 'handlogger.sqlite3')) as connection:
         handlogger.upgrade_31(connection)
+        now = handlogger.utc()
+        connection.executemany(
+            'INSERT INTO players VALUES (?,?,0,?)',
+            [(player['id'], player['name'], now) for player in fixture['selection_players']],
+        )
+        connection.executemany(
+            'INSERT INTO player_rooms VALUES (?,?)',
+            [(player['id'], player['room']) for player in fixture['selection_players']],
+        )
         connection.execute('INSERT INTO players VALUES (?,?,0,?)',
                            (fixture['player_id'], fixture['player_name'], handlogger.utc()))
         connection.execute('INSERT INTO player_rooms VALUES (?,?)',
