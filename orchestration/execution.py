@@ -1,5 +1,7 @@
 """Durable task delivery and optional local execution of trusted role workers."""
 
+from contextlib import contextmanager, nullcontext
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -8,9 +10,14 @@ import re
 import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Protocol
+from uuid import uuid4
 
 
 MAX_MESSAGE = 1024 * 1024
+SPOOL_ID_FILE = '.spool-id'
+OPERATION_ID = re.compile(r'[a-zA-Z0-9_-]{1,128}')
+START_RECORD = b'worker invocation reserved\n'
+SPOOL_TEMP_PREFIX = '.mct-incomplete-'
 
 
 class ExecutionUnavailable(RuntimeError):
@@ -51,14 +58,14 @@ def _decode(raw):
 
 def _write_once(path, data):
     """Publish one complete immutable message. A replay must have the same bytes."""
-    with NamedTemporaryFile(dir=path.parent) as temporary:
+    with NamedTemporaryFile(dir=path.parent, prefix=SPOOL_TEMP_PREFIX) as temporary:
         temporary.write(data)
         temporary.flush()
         os.fsync(temporary.fileno())
         try:
             os.link(temporary.name, path)
         except FileExistsError:
-            if path.read_bytes() != data:
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
                 raise ExecutionAmbiguous('A different delivery already exists for this operation.')
             return False
         directory = os.open(path.parent, os.O_RDONLY)
@@ -69,39 +76,98 @@ def _write_once(path, data):
     return True
 
 
+@contextmanager
+def _flock(path, flags):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | flags)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def directory_lock(path):
+    return _flock(path, os.O_DIRECTORY)
+
+
+def workflow_lock(path):
+    """Fence delivery and attachment changes even across different spool paths."""
+    return _flock(path, 0)
+
+
+def path_identity(path):
+    return sha256(os.fsencode(path)).hexdigest()
+
+
+def read_spool_id(path):
+    marker = path / SPOOL_ID_FILE
+    if marker.is_symlink() or not marker.is_file() or marker.stat().st_size != 33:
+        raise ExecutionUnavailable('Missing or invalid spool identity.')
+    raw = marker.read_bytes()
+    if re.fullmatch(rb'[0-9a-f]{32}\n', raw) is None:
+        raise ExecutionUnavailable('Missing or invalid spool identity.')
+    return raw[:-1].decode('ascii')
+
+
 class SpoolExecutor:
     """An operator-controlled spool for supervised or separately managed workers."""
 
     def __init__(self, path):
         self.path = Path(path).resolve()
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
-        namespace = sha256(os.fsencode(self.path)).hexdigest()
-        self.binding = f'{type(self).__name__}:{namespace}'
+        with directory_lock(self.path):
+            marker = self.path / SPOOL_ID_FILE
+            if not marker.exists() and not marker.is_symlink():
+                _write_once(marker, (uuid4().hex + '\n').encode('ascii'))
+            self.spool_id = read_spool_id(self.path)
+        self.binding = f'{type(self).__name__}:{path_identity(self.path)}:{self.spool_id}'
 
     def _slot(self, operation_id):
-        if not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', operation_id):
+        if not OPERATION_ID.fullmatch(operation_id):
             raise ExecutionUnavailable('Invalid operation identifier.')
         slot = self.path / operation_id
+        if slot.is_symlink():
+            raise ExecutionAmbiguous('Invalid spool operation directory.')
         slot.mkdir(mode=0o700, exist_ok=True)
         return slot
 
     def request_path(self, operation_id):
         return self._slot(operation_id) / 'request.json'
 
-    def respond(self, operation_id, output):
+    def respond(self, operation_id, output, *, store=None):
+        if store is not None:
+            with workflow_lock(store.path), directory_lock(self.path):
+                return store.record_spool_response(
+                    operation_id, self.binding, self.path, sha256(_encode(output)).hexdigest(),
+                    lambda: self._respond(operation_id, output),
+                )
+        with directory_lock(self.path):
+            self._respond(operation_id, output)
+
+    def _respond(self, operation_id, output):
         slot = self._slot(operation_id)
-        if not (slot / 'request.json').is_file():
+        request = slot / 'request.json'
+        if request.is_symlink() or not request.is_file():
             raise ExecutionUnavailable('No request exists for that operation.')
         _write_once(slot / 'response.json', _encode(output))
 
-    def poll(self, task):
-        slot = self._slot(task['operation_id'])
+    def poll(self, task, *, remember=None):
         body = {'operation_id': task['operation_id'], 'role': task['role'], 'input': task['input']}
-        _write_once(slot / 'request.json', _encode(body))
+        raw = _encode(body)
+        if remember:
+            remember('request.json', raw)
+        slot = self._slot(task['operation_id'])
+        _write_once(slot / 'request.json', raw)
         response = slot / 'response.json'
+        if response.is_symlink():
+            raise ExecutionAmbiguous('Invalid spool response.')
         if response.is_file():
             with response.open('rb') as reader:
-                return _decode(reader.read(MAX_MESSAGE + 1))
+                raw = reader.read(MAX_MESSAGE + 1)
+            value = _decode(raw)
+            if remember:
+                remember('response.json', raw)
+            return value
         return None
 
 
@@ -115,8 +181,8 @@ class CommandExecutor(SpoolExecutor):
         self.commands = commands
         self.timeout = timeout
 
-    def poll(self, task):
-        existing = super().poll(task)
+    def poll(self, task, *, remember=None):
+        existing = super().poll(task, remember=remember)
         if existing is not None:
             return existing
 
@@ -131,14 +197,19 @@ class CommandExecutor(SpoolExecutor):
 
         slot = self._slot(task['operation_id'])
         started = slot / 'started'
-        if not _write_once(started, b'worker invocation reserved\n'):
+        if remember:
+            # Journal the reservation before launching the worker. Loss of the
+            # marker after this point must fail closed, even after a crash.
+            remember('started', START_RECORD)
+        if not _write_once(started, START_RECORD):
             # A concurrent process may still be running the command. Publish the
             # recovered response through the spool after reconciling its outcome.
-            return super().poll(task)
+            return super().poll(task, remember=remember)
 
         try:
             with (TemporaryDirectory(prefix='mct-worker-') as home,
-                  (slot / 'request.json').open('rb') as request, NamedTemporaryFile(dir=slot) as output):
+                  (slot / 'request.json').open('rb') as request,
+                  NamedTemporaryFile(dir=slot, prefix=SPOOL_TEMP_PREFIX) as output):
                 worker_env = {'PATH': os.defpath, 'HOME': home, 'LANG': 'C.UTF-8',
                               'PYTHONDONTWRITEBYTECODE': '1'}
                 process = subprocess.run(
@@ -152,9 +223,10 @@ class CommandExecutor(SpoolExecutor):
         except subprocess.TimeoutExpired as exc:
             raise ExecutionAmbiguous('The worker timed out. Reconcile before retrying.') from exc
         except (FileNotFoundError, PermissionError) as exc:
-            started.unlink()
-            raise ExecutionUnavailable('The configured worker could not be started.') from exc
-        self.respond(task['operation_id'], result)
+            raise ExecutionAmbiguous('The worker launch reservation requires reconciliation.') from exc
+        self._respond(task['operation_id'], result)
+        if remember:
+            remember('response.json', _encode(result))
         return result
 
 
@@ -170,27 +242,42 @@ def drive(store, assignment_id, executor: Executor, actors, worker='operator-run
             # A fenced lease cannot block work accepted by another runner.
             return {'assignment': store.get(assignment_id)}
 
-    while role := store.pending_role(assignment_id):
-        if role not in actors:
-            raise ExecutionUnavailable(f'No supervised identity was configured for {role}.')
-        task = store.claim(assignment_id, worker, actors[role], lease_seconds=lease_seconds)
-        if task is None:
-            break
-        try:
-            store.bind_executor(task['token'], executor.binding)
-        except WorkflowError:
-            state = store.get(assignment_id)
-            if state['operation_id'] != task['operation_id']:
-                return {'assignment': state}
-            raise
-        try:
-            output = executor.poll(task)
-        except ExecutionUnavailable as exc:
-            return record_failure(task, str(exc))
-        except (ExecutionAmbiguous, OSError):
-            return record_failure(
-                task, 'Worker outcome is unconfirmed. Reconcile before retrying.', ambiguous=True,
+    spool = executor if isinstance(executor, SpoolExecutor) else None
+    while True:
+        with (workflow_lock(store.path) if spool else nullcontext(),
+              directory_lock(spool.path) if spool else nullcontext()):
+            role = store.pending_role(assignment_id)
+            if role is None:
+                break
+            if role not in actors:
+                raise ExecutionUnavailable(f'No supervised identity was configured for {role}.')
+            if spool:
+                store.authorize_spool(assignment_id, spool.binding, spool.path)
+            task = store.claim(
+                assignment_id, worker, actors[role], lease_seconds=lease_seconds, expected_role=role,
             )
+            if task is None:
+                break
+            try:
+                store.bind_executor(task['token'], executor.binding)
+            except WorkflowError:
+                state = store.get(assignment_id)
+                if state['operation_id'] != task['operation_id']:
+                    return {'assignment': state}
+                raise
+            try:
+                if spool:
+                    output = spool.poll(task, remember=lambda name, raw: store.remember_spool_record(
+                        task['token'], name, sha256(raw).hexdigest(),
+                    ))
+                else:
+                    output = executor.poll(task)
+            except ExecutionUnavailable as exc:
+                return record_failure(task, str(exc))
+            except (ExecutionAmbiguous, OSError):
+                return record_failure(
+                    task, 'Worker outcome is unconfirmed. Reconcile before retrying.', ambiguous=True,
+                )
         if output is None:
             return {'assignment': store.get(assignment_id), 'pending_operation': task['operation_id']}
         verified_ci = None

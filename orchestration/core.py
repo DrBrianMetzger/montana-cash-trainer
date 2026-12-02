@@ -99,6 +99,81 @@ def _invalidated_candidate_evidence(item):
         item[field] = None
 
 
+def _operation_audit(db, assignment, operation, event):
+    return [json.loads(row[0]) for row in db.execute(
+        "SELECT data FROM audit_events WHERE assignment_id=? AND event=? "
+        "AND json_extract(data, '$.operation_id')=? ORDER BY version",
+        (assignment, event, operation),
+    )]
+
+
+def _attachment(db, assignment):
+    row = db.execute(
+        "SELECT data FROM audit_events WHERE assignment_id=? AND event='spool_reattached' "
+        "ORDER BY version DESC LIMIT 1", (assignment,),
+    ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _check_binding(db, item, binding, *, match_mode=True):
+    assignment, operation = item['assignment_id'], item['operation_id']
+    attached = _attachment(db, assignment)
+    recorded = _operation_audit(db, assignment, operation, 'executor_bound')
+    parts = binding.split(':')
+    if attached:
+        expected = [attached['to_path_sha256'], attached['spool_id']]
+        if parts[1:] != expected:
+            raise WorkflowError('This assignment is attached to a different executor spool')
+    elif not recorded and len(parts) >= 2:
+        prior = db.execute(
+            "SELECT data FROM audit_events WHERE assignment_id=? AND event='executor_bound' "
+            "ORDER BY version DESC LIMIT 1", (assignment,),
+        ).fetchone()
+        if prior:
+            previous = json.loads(prior[0])['binding'].split(':')[1:]
+            if previous and previous != parts[1:1 + len(previous)]:
+                raise WorkflowError('This assignment is already bound to a different executor spool')
+    if recorded:
+        previous = recorded[0]['binding'].split(':')
+        if ((match_mode and previous[0] != parts[0])
+                or (not attached and previous[1:] != parts[1:len(previous)])):
+            raise WorkflowError('This operation is already bound to a different executor')
+        return True
+    return False
+
+
+def _check_spool_records(db, item, path, *, recovered_response=False):
+    operation = item['operation_id']
+    if operation is None:
+        return
+    from .execution import MAX_MESSAGE, OPERATION_ID
+
+    if not OPERATION_ID.fullmatch(operation):
+        raise WorkflowError('Invalid spool operation identity')
+    assignment = item['assignment_id']
+    attached = _attachment(db, assignment)
+    expected = dict(attached['records'].get(operation, {})) if attached else {}
+    expected.update({
+        record['name']: record['sha256']
+        for record in _operation_audit(db, assignment, operation, 'spool_recorded')
+    })
+    bound = _operation_audit(db, assignment, operation, 'executor_bound')
+    if bound and bound[0]['binding'].count(':') == 1:
+        expected.setdefault('request.json', None)
+    slot = path / operation
+    if (not recovered_response and bound and bound[0]['binding'].count(':') == 1
+            and bound[0]['binding'].startswith('CommandExecutor:')
+            and not any((slot / name).is_file() for name in ('started', 'response.json'))):
+        raise WorkflowError('Legacy command dispatch cannot be confirmed; reconcile this operation')
+    for name, digest in expected.items():
+        payload = slot / name
+        if (name not in {'request.json', 'response.json', 'started'}
+                or slot.is_symlink() or payload.is_symlink() or not payload.is_file()
+                or payload.stat().st_size > MAX_MESSAGE
+                or (digest is not None and sha256(payload.read_bytes()).hexdigest() != digest)):
+            raise WorkflowError('A journaled spool record is missing or corrupt; reconcile the operation')
+
+
 class Store:
     """Single operator-owned SQLite store. The OS account controls access to its path."""
 
@@ -284,7 +359,7 @@ class Store:
             'input': self._role_input(item, operation['role']),
         }
 
-    def claim(self, assignment_id, worker, actor, lease_seconds=300):
+    def claim(self, assignment_id, worker, actor, lease_seconds=300, *, expected_role=None):
         owner = text(worker, 'Worker identity', limit=100)
         agent = text(actor, 'Agent identity', limit=100)
         if type(lease_seconds) not in (int, float) or not isfinite(lease_seconds) or not 1 <= lease_seconds <= 86400:
@@ -292,7 +367,7 @@ class Store:
         with self._transaction() as db:
             item = self._item(db, assignment_id)
             stage = _task_stage(item)
-            if stage is None:
+            if stage is None or (expected_role is not None and stage[0] != expected_role):
                 return None
             role, state = stage
             if (self.operators is not None and agent in self.operators) or any(
@@ -359,18 +434,52 @@ class Store:
             run = self._operation(db, token)
             item = self._item(db, run['assignment_id'])
             self._check_lease(item, run)
-            recorded = db.execute(
-                "SELECT data FROM audit_events WHERE assignment_id=? AND event='executor_bound' "
-                "AND json_extract(data, '$.operation_id')=?",
-                (run['assignment_id'], run['operation_id']),
-            ).fetchone()
-            if recorded:
-                if json.loads(recorded['data'])['binding'] != binding:
-                    raise WorkflowError('This operation is already bound to a different executor')
+            if _check_binding(db, item, binding):
                 return item
             return self._event(db, item, 'executor_bound', run['actor'], {
                 'operation_id': run['operation_id'], 'binding': binding,
             })
+
+    def authorize_spool(self, assignment, binding, path):
+        """Check a delivery namespace before leasing work or reading its files."""
+        with self._transaction(write=False) as db:
+            item = self._item(db, assignment)
+            _check_binding(db, item, binding)
+            _check_spool_records(db, item, path)
+
+    def _remember_spool_record(self, db, item, run, name, digest):
+        operation = run['operation_id']
+        for row in _operation_audit(db, item['assignment_id'], operation, 'spool_recorded'):
+            if row['name'] == name:
+                if row['sha256'] != digest:
+                    raise WorkflowError('A spool record conflicts with its recorded digest')
+                return item
+        return self._event(db, item, 'spool_recorded', run['actor'], {
+            'operation_id': operation, 'name': name, 'sha256': digest,
+        })
+
+    def remember_spool_record(self, token, name, digest):
+        with self._transaction() as db:
+            run = self._operation(db, token)
+            item = self._item(db, run['assignment_id'])
+            # A slow command may publish after its lease expires. Its fenced
+            # result remains available for the next positively identified lease.
+            if (item['operation_id'] == run['operation_id'] and run['outcome'] == 'leased'):
+                self._remember_spool_record(db, item, run, name, digest)
+
+    def record_spool_response(self, operation, binding, path, digest, publish):
+        """Authorize a supervisor response against the local workflow and spool."""
+        with self._transaction() as db:
+            run = db.execute('SELECT * FROM operations WHERE operation_id=?', (operation,)).fetchone()
+            if run is None or run['outcome'] == 'cancelled':
+                raise WorkflowError('This operation cannot accept a response')
+            item = self._item(db, run['assignment_id'])
+            delivery = dict(item, operation_id=operation)
+            if not _check_binding(db, delivery, binding, match_mode=False):
+                raise WorkflowError('This operation has no recorded spool binding')
+            _check_spool_records(db, delivery, path, recovered_response=True)
+            publish()
+            self._remember_spool_record(db, item, run, 'response.json', digest)
 
     @staticmethod
     def _blocked(item, prior_state, reason, *, retryable=True, ambiguous=False):

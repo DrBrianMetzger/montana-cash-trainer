@@ -4,6 +4,8 @@
 
 SQLite plus an explicit CLI provides a durable local pilot without a hosted service. The store applies role-specific transitions, leases and completion fencing, requirements and release gates, and an audit journal. Use a private directory under an operator-controlled account. Keep the database and spool separate from application data and Git checkouts. Back them up together with the workflow stopped or use SQLite's backup API and record the spool checkpoint. Keep credentials, player records and raw screenshots outside both stores.
 
+For portable backups, audited spool relocation, and continuation in a new execution environment, use the [MCT-006B checkpoint runbook](MCT-006B_CHECKPOINTS.md).
+
 | Mechanism | Use in this milestone |
 |---|---|
 | Codex delegation in an active session | Separate Product, Engineering, QA, Integration and Release contexts are available for supervised work. The session can deliver an actual delegated task through a durable spool, with a supervisor binding the result to the assigned actor. Session availability and delegation lifecycle remain outside the local CLI. |
@@ -42,7 +44,7 @@ mctctl resume MCT-PILOT --spool "$MCT_ORCHESTRATION_SPOOL"
 mctctl inspect MCT-PILOT
 ```
 
-`resume` publishes a pending operation and returns its ID. A supervised role reads only that operation's `request.json` and returns the documented response to the supervisor. Use `respond OPERATION_ID --spool PATH --output-file ROLE_RESULT.json` to publish it, then run `resume` again. A worker must not be given access to other role contexts, approval commands, or production resources. Repeat deliveries and identical responses are safe. An unfinished operation is pinned to its original spool and executor mode. Keep using that delivery directory when resuming. If a process ran without returning a result, reconcile its actual outcome before resubmitting any operation. A worker that exited without confirmation is not silently replayed.
+`resume` publishes a pending operation and returns its ID. A supervised role reads only that operation's `request.json` and returns the documented response to the supervisor. Use `respond OPERATION_ID --spool PATH --output-file ROLE_RESULT.json` to publish it, then run `resume` again. A worker must not be given access to other role contexts, approval commands, or production resources. Repeat deliveries and identical responses are safe. An unfinished operation is pinned to its delivery spool and executor mode. Use the checkpoint runbook for an authorized spool relocation before resuming. If a process ran without returning a result, reconcile its actual outcome before resubmitting any operation. A worker that exited without confirmation is not silently replayed.
 
 A human advances the requirements gate with `approve MCT-PILOT requirements --human product-owner --reason "Approved criteria revision"`. Declare additional gates on submission with `--gate sensitive_data`, `--gate database_schema`, `--gate paid_spend`, or `--gate scope_change` and record each approval separately. Product may propose additional gates. Before approval, a human may use `revise-requirements` with a replacement request; earlier decisions are invalidated. Scope expansion after approval requires a separately approved assignment. The execution adapter accepts only commands explicitly attested to have no incremental cost. The paid-spend approval record does not itself activate a paid provider. The operator verifies actual funding, scope and account setup before any future paid adapter can be activated.
 

@@ -2,7 +2,9 @@
 import argparse
 import json
 from pathlib import Path
+import sqlite3
 
+from orchestration import checkpoint
 from orchestration.core import Store, WorkflowError
 from orchestration.execution import CommandExecutor, ExecutionAmbiguous, ExecutionUnavailable, SpoolExecutor, drive
 
@@ -20,7 +22,7 @@ def _json_file(path):
 
 def _parser():
     parser = argparse.ArgumentParser(prog='python -m orchestration', description=__doc__)
-    parser.add_argument('--db', required=True, help='Private workflow SQLite file outside the app checkout')
+    parser.add_argument('--db', help='Private workflow SQLite file outside the app checkout')
     parser.add_argument('--config', help='Trusted local operator configuration JSON')
     sub = parser.add_subparsers(dest='action', required=True)
     create = sub.add_parser('create')
@@ -61,6 +63,19 @@ def _parser():
     response.add_argument('--output-file', required=True)
     github = sub.add_parser('verify-github')
     github.add_argument('assignment_id')
+    export = sub.add_parser('checkpoint-export')
+    export.add_argument('--spool', required=True)
+    export.add_argument('--checkpoint', required=True)
+    for action in ('checkpoint-inspect', 'checkpoint-validate', 'checkpoint-import', 'checkpoint-reattach'):
+        command = sub.add_parser(action)
+        command.add_argument('checkpoint')
+        if action == 'checkpoint-import':
+            command.add_argument('--workspace', required=True)
+        if action == 'checkpoint-reattach':
+            command.add_argument('--spool', required=True)
+        if action in ('checkpoint-import', 'checkpoint-reattach'):
+            command.add_argument('--human', required=True)
+            command.add_argument('--reason', required=True)
     return parser
 
 
@@ -105,8 +120,12 @@ def _run(args, store, config):
                             pr=args.pr, base_sha=args.base_sha, required_gates=args.gate,
                             staging_required=args.staging_required)
     if action == 'respond':
-        SpoolExecutor(args.spool).respond(args.operation_id, _json_file(args.output_file))
+        SpoolExecutor(args.spool).respond(args.operation_id, _json_file(args.output_file), store=store)
         return {'operation_id': args.operation_id, 'response_recorded': True}
+    if action == 'checkpoint-export':
+        return checkpoint.export(store, args.spool, args.checkpoint)
+    if action == 'checkpoint-reattach':
+        return checkpoint.reattach(store, args.checkpoint, args.spool, args.human, args.reason)
 
     assignment_id = args.assignment_id
     if action in VIEWS:
@@ -183,10 +202,21 @@ def main(argv=None):
                 or len({value.casefold() for value in actors.values()}) != len(actors)
                 or {value.casefold() for value in actors.values()}.intersection(value.casefold() for value in humans)):
             raise ExecutionUnavailable('Human approvers and role actors must have distinct identities.')
-        result = _run(args, Store(args.db, operators=humans), config)
+        if args.action in ('checkpoint-inspect', 'checkpoint-validate'):
+            result = checkpoint.inspect(args.checkpoint)
+            if args.action == 'checkpoint-validate':
+                result = {'status': 'valid', 'manifest': result}
+        elif args.action == 'checkpoint-import':
+            result = checkpoint.import_checkpoint(args.checkpoint, args.workspace, humans, args.human, args.reason)
+        elif args.db is None:
+            parser.error('--db is required for this action')
+        else:
+            if args.action in ('checkpoint-export', 'checkpoint-reattach') and not Path(args.db).is_file():
+                raise WorkflowError('Checkpoint operations require an existing workflow database')
+            result = _run(args, Store(args.db, operators=humans), config)
     except (WorkflowError, ExecutionUnavailable, ExecutionAmbiguous, RuntimeError) as exc:
         parser.exit(2, f'{exc}\n')
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
         parser.exit(2, 'Could not read or apply the local operator configuration or input.\n')
     print(json.dumps(result, indent=2, sort_keys=True))
 
